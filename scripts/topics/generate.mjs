@@ -30,7 +30,8 @@ try {
 if (credentials.type !== "service_account" || !credentials.private_key || !credentials.project_id) {
   fail(`FIREBASE_SERVICE_ACCOUNT がサービスアカウント鍵ではありません (type=${credentials.type}, keys=${Object.keys(credentials).join(",")})。GoogleService-Info.plist ではなく「プロジェクトの設定 → サービスアカウント → 新しい秘密鍵を生成」の JSON を使ってください。`);
 }
-console.log(`project: ${credentials.project_id}`);
+const who = `project_id=${credentials.project_id}, client_email=${credentials.client_email}`;
+console.log(`::notice title=Service account::${who}`);
 initializeApp({ credential: cert(credentials) });
 const db = getFirestore();
 
@@ -104,5 +105,5 @@ try {
     console.log(`${date}: ${doc.topics.map((x) => x.title).join(" / ")} | +α ${doc.extra.map((x) => x.title).join(" / ")}`);
   }
 } catch (e) {
-  fail(`Firestore への書き込みに失敗しました: ${e.code ?? ""} ${e.message}`);
+  fail(`Firestore への書き込みに失敗しました (${who}): ${e.code ?? ""} ${e.message}`);
 }
