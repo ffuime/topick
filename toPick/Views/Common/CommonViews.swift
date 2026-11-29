@@ -178,6 +178,86 @@ struct FriendGrid: View {
     }
 }
 
+/// 入力欄 + 送信ボタン。ボタンは入力欄の1行分と同じ高さ
+struct ComposerBar: View {
+    @Binding var text: String
+    var placeholder: String
+    var symbol = "arrow.up"
+    var sending = false
+    var allowEmpty = false
+    var focus: FocusState<Bool>.Binding?
+    let onSend: () -> Void
+
+    private var height: CGFloat { 44 }
+
+    private var canSend: Bool {
+        !sending && (allowEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            field
+                .lineLimit(1...5)
+                .font(.body)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .frame(minHeight: height)
+                .glassEffect(.regular, in: .rect(cornerRadius: height / 2))
+
+            Button(action: onSend) {
+                ZStack {
+                    if sending {
+                        ProgressView().tint(Color(.systemBackground))
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: 17, weight: .bold))
+                    }
+                }
+                .foregroundStyle(Color(.systemBackground))
+                .frame(width: height, height: height)
+                .background(Color.primary.opacity(canSend ? 1 : 0.25), in: Circle())
+                .animation(.snappy, value: canSend)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("送信")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if let focus {
+            TextField(placeholder, text: $text, axis: .vertical)
+                .focused(focus)
+        } else {
+            TextField(placeholder, text: $text, axis: .vertical)
+        }
+    }
+}
+
+/// 塗りつぶしのメインボタン (ダークモードでも文字が見えるよう前景/背景を反転)
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Color(.systemBackground))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(
+                Color.primary.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+    }
+}
+
+extension ButtonStyle where Self == PrimaryButtonStyle {
+    static var primaryFill: PrimaryButtonStyle { PrimaryButtonStyle() }
+}
+
 extension View {
     /// 写真の上に置く要素の共通シャドウ
     func overlayShadow() -> some View {

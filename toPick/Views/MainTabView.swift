@@ -55,7 +55,7 @@ struct MainTabView: View {
                 AccountView()
             } label: {
                 Label {
-                    Text("アカウント")
+                    Text("マイページ")
                 } icon: {
                     Image(uiImage: TabAvatar.image(for: session.me, selected: selection == .account))
                 }

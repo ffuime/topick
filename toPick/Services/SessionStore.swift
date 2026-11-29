@@ -46,6 +46,28 @@ final class SessionStore {
 
     var friends: [String] { me?.friends ?? [] }
 
+    /// 今日の通常トピック (易・中・難) をすべて撮影したか
+    var regularTopicsDone: Bool {
+        guard let today, let me, !today.topics.isEmpty else { return false }
+        return today.topics.allSatisfy { me.doneTopicIds.contains($0.id) }
+    }
+
+    /// +αトピックを一度見て、一覧に追加済みか
+    var extraUnlocked: Bool {
+        today != nil && me?.extraSeenDate == topicDate
+    }
+
+    /// いま表示してよいトピック (+α は解放後のみ)
+    var visibleTopics: [Topic] {
+        guard let today else { return [] }
+        return today.topics + (extraUnlocked ? today.extra : [])
+    }
+
+    func markExtraSeen() async {
+        guard let uid, regularTopicsDone, me?.extraSeenDate != topicDate else { return }
+        try? await FS.users.document(uid).updateData(["extraSeenDate": topicDate])
+    }
+
     @ObservationIgnored private var started = false
     @ObservationIgnored private var authHandle: AuthStateDidChangeListenerHandle?
     @ObservationIgnored private var listeners: [ListenerRegistration] = []

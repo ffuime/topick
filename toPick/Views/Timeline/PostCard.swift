@@ -185,12 +185,11 @@ struct PostCard: View {
                     Haptics.tap()
                     showReactions = true
                 }
-                .popover(isPresented: $showReactions, arrowEdge: .trailing) {
-                    ReactionPicker(current: myReaction) { emoji in
+                .sheet(isPresented: $showReactions) {
+                    ReactionSheet(reactions: post.reactions, current: myReaction) { emoji in
                         showReactions = false
                         setReaction(emoji)
                     }
-                    .presentationCompactAdaptation(.popover)
                 }
                 if !post.reactions.isEmpty {
                     Text(reactionSummary)
@@ -258,29 +257,166 @@ struct OverlayButton: View {
     }
 }
 
-struct ReactionPicker: View {
+/// リアクションを選ぶシート。よく使う絵文字から選ぶか、絵文字キーボードで自由に入力できる
+struct ReactionSheet: View {
+    let reactions: [String: String]
     let current: String?
     let onSelect: (String?) -> Void
 
+    @Environment(UserCache.self) private var users
+    @State private var custom = ""
+    @State private var typing = false
+    @AppStorage("recentReactions") private var recentRaw = ""
+
+    private var recent: [String] {
+        recentRaw.split(separator: " ").map(String.init).filter { !$0.isEmpty }
+    }
+
+    private var choices: [String] {
+        var seen = Set<String>()
+        return (recent + PostService.reactionEmojis).filter { seen.insert($0).inserted }
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(PostService.reactionEmojis, id: \.self) { emoji in
-                Button {
-                    Haptics.tap()
-                    onSelect(current == emoji ? nil : emoji)
-                } label: {
-                    Text(emoji)
-                        .font(.system(size: 28))
-                        .frame(width: 44, height: 44)
-                        .background(current == emoji ? Color.secondary.opacity(0.25) : .clear, in: Circle())
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 6)], spacing: 6) {
+                        ForEach(choices, id: \.self) { emoji in
+                            Button {
+                                choose(emoji)
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 32))
+                                    .frame(width: 52, height: 52)
+                                    .background(current == emoji ? Color.secondary.opacity(0.25) : Color.clear, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Image(systemName: "face.smiling")
+                            .foregroundStyle(.secondary)
+                        EmojiTextField(text: $custom, isFirstResponder: $typing, placeholder: "ほかの絵文字を入力")
+                            .frame(height: 24)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+                    .onTapGesture { typing = true }
+                    .onChange(of: custom) { _, new in
+                        if let emoji = new.last(where: { $0.isEmojiLike }) {
+                            custom = ""
+                            choose(String(emoji))
+                        } else if !new.isEmpty {
+                            custom = ""
+                        }
+                    }
+
+                    if current != nil {
+                        Button(role: .destructive) {
+                            Haptics.tap()
+                            onSelect(nil)
+                        } label: {
+                            Label("リアクションを取り消す", systemImage: "arrow.uturn.backward")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    if !reactions.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("リアクション (\(reactions.count))")
+                                .font(.headline)
+                            ForEach(reactions.sorted { $0.key < $1.key }, id: \.key) { pair in
+                                let uid = pair.key
+                                let emoji = pair.value
+                                HStack(spacing: 12) {
+                                    UserAvatar(id: uid, size: 34)
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        UserName(id: uid).font(.subheadline.weight(.semibold))
+                                        UserName(id: uid, handle: true).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(emoji).font(.title2)
+                                }
+                            }
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(20)
             }
+            .navigationTitle("リアクション")
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .padding(8)
+        .presentationDetents([.medium, .large])
+        .task { await users.load(Array(reactions.keys)) }
+    }
+
+    private func choose(_ emoji: String) {
+        Haptics.tap()
+        var list = recent.filter { $0 != emoji }
+        list.insert(emoji, at: 0)
+        recentRaw = list.prefix(12).joined(separator: " ")
+        onSelect(emoji)
     }
 }
 
+extension Character {
+    /// 絵文字かどうか (数字や記号の単体は除く)
+    var isEmojiLike: Bool {
+        guard let first = unicodeScalars.first else { return false }
+        if first.properties.isEmojiPresentation { return true }
+        return first.properties.isEmoji && (unicodeScalars.count > 1 || first.value > 0x238C)
+    }
+}
+
+/// 絵文字キーボードで開くテキストフィールド
+struct EmojiTextField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var isFirstResponder: Bool
+    var placeholder: String
+
+    final class EmojiField: UITextField {
+        override var textInputMode: UITextInputMode? {
+            UITextInputMode.activeInputModes.first { $0.primaryLanguage == "emoji" } ?? super.textInputMode
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: EmojiTextField
+        init(_ parent: EmojiTextField) { self.parent = parent }
+
+        @objc func changed(_ field: UITextField) {
+            parent.text = field.text ?? ""
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            parent.isFirstResponder = false
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> EmojiField {
+        let field = EmojiField()
+        field.placeholder = placeholder
+        field.delegate = context.coordinator
+        field.font = .preferredFont(forTextStyle: .body)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: EmojiField, context: Context) {
+        context.coordinator.parent = self
+        if field.text != text { field.text = text }
+        if isFirstResponder && !field.isFirstResponder {
+            DispatchQueue.main.async { field.becomeFirstResponder() }
+        }
+    }
+}
 private struct Hideable: ViewModifier {
     let hidden: Bool
     let anchor: UnitPoint

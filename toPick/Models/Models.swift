@@ -13,6 +13,8 @@ struct AppUser: Codable, Identifiable, Hashable {
     var streak: Int
     var lastPostDate: String?
     var doneTopicIds: [String]
+    /// +αトピックを最後に見た日 (この日は +α がトピック一覧に追加される)
+    var extraSeenDate: String?
 
     var uid: String { id ?? "" }
 }

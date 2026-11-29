@@ -43,26 +43,9 @@ struct CommentsSheet: View {
             .navigationTitle("コメント")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 8) {
-                    TextField("コメントを追加…", text: $text, axis: .vertical)
-                        .lineLimit(1...4)
-                        .focused($focused)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                    Button {
-                        send()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.headline)
-                            .frame(width: 40, height: 40)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                ComposerBar(text: $text, placeholder: "コメントを追加…", sending: sending, focus: $focused) {
+                    send()
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
             }
         }
         .presentationDetents([.medium, .large])
@@ -132,25 +115,9 @@ struct SendPostSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if !selection.isEmpty {
-                    HStack(spacing: 8) {
-                        TextField("メッセージを追加…", text: $message, axis: .vertical)
-                            .lineLimit(1...4)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                        Button {
-                            send()
-                        } label: {
-                            Image(systemName: "paperplane.fill")
-                                .font(.headline)
-                                .frame(width: 40, height: 40)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .buttonBorderShape(.circle)
-                        .disabled(sending)
+                    ComposerBar(text: $message, placeholder: "メッセージを追加…", symbol: "paperplane.fill", sending: sending, allowEmpty: true) {
+                        send()
                     }
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -207,14 +174,15 @@ struct TopicsSheet: View {
                             Text("毎朝5時に新しいトピックが配られます")
                         }
                     }
-                    if mode != .today {
+                    // +α は通常トピックを全部撮って、一度見たあとだけ一覧に出る
+                    if mode == .extra || session.extraUnlocked {
                         Section {
                             ForEach(today.extra) { topic in row(topic) }
                         } header: {
                             Text("+α トピック")
                         } footer: {
                             if mode == .extra {
-                                Text("見つけるのが難しい、とっておきのお題です。")
+                                Text("今日のトピックをすべて撮ったあなたへ。見つけるのが難しい、とっておきのお題です。")
                             }
                         }
                     }
@@ -225,6 +193,9 @@ struct TopicsSheet: View {
                         description: Text("少し時間をおいて開き直してください")
                     )
                 }
+            }
+            .task {
+                if mode == .extra { await session.markExtraSeen() }
             }
             .navigationTitle(mode == .extra ? "+α トピック" : "トピック")
             .navigationBarTitleDisplayMode(.inline)

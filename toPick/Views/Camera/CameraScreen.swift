@@ -409,7 +409,7 @@ struct CameraScreen: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     topicChip(nil)
-                    ForEach(session.today?.all ?? []) { topic in
+                    ForEach(session.visibleTopics) { topic in
                         topicChip(topic)
                     }
                 }

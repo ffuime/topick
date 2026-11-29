@@ -183,7 +183,7 @@ struct ProfileView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.primaryFill)
                 } else if let received {
                     Button {
                         Task { try? await FriendService.accept(received, me: me) }
@@ -193,7 +193,7 @@ struct ProfileView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.primaryFill)
                 } else if sent {
                     Button {
                         Task { await FriendService.cancelRequest(from: me, to: uid) }
@@ -213,7 +213,7 @@ struct ProfileView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.primaryFill)
                 }
             }
         }
@@ -231,9 +231,10 @@ struct ProfileView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let today = session.today {
+            if session.today != nil {
+                let topics = session.visibleTopics
                 HStack(spacing: 8) {
-                    ForEach(today.all) { topic in
+                    ForEach(topics) { topic in
                         let done = session.me?.doneTopicIds.contains(topic.id) ?? false
                         VStack(spacing: 5) {
                             ZStack {
@@ -252,8 +253,8 @@ struct ProfileView: View {
                         .accessibilityLabel("\(topic.title) \(done ? "達成" : "未達成")")
                     }
                 }
-                let doneCount = today.all.filter { session.me?.doneTopicIds.contains($0.id) ?? false }.count
-                Text(doneCount == today.all.count ? "コンプリート！全トピックを撮影しました 🎉" : "\(today.all.count)題中 \(doneCount)題 達成")
+                let doneCount = topics.filter { session.me?.doneTopicIds.contains($0.id) ?? false }.count
+                Text(progressMessage(done: doneCount, total: topics.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -265,6 +266,12 @@ struct ProfileView: View {
         .padding(16)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .padding(.horizontal, 20)
+    }
+
+    private func progressMessage(done: Int, total: Int) -> String {
+        if done < total { return "\(total)題中 \(done)題 達成" }
+        if session.extraUnlocked { return "コンプリート！+αトピックまで全部撮影しました 🎉" }
+        return "コンプリート！タイムラインのいちばん下で、ごほうびが待っています ✨"
     }
 
     // MARK: - Grid

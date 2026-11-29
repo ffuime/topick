@@ -5,7 +5,7 @@ import FirebaseFirestore
 // MARK: - Posts
 
 enum PostService {
-    static let reactionEmojis = ["❤️", "😂", "😮", "🔥", "👏", "🥹"]
+    static let reactionEmojis = ["❤️", "😂", "😮", "🔥", "👏", "🥹", "😍", "🤣", "😭", "🙌", "👍", "💯", "✨", "🎉", "😳", "🤔", "🥺", "😎", "🙏", "💖", "🤩", "😆", "🫶", "👀"]
 
     static func create(
         image: UIImage,

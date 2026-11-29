@@ -1,12 +1,18 @@
 import SwiftUI
 import PhotosUI
 
-// MARK: - Avatar picker
+/// MARK: - Avatar picker
+
+struct CropSource: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
 
 struct AvatarPicker: View {
     @Binding var avatar: Data?
     var fallbackName: String
     @State private var item: PhotosPickerItem?
+    @State private var cropSource: CropSource?
 
     var body: some View {
         PhotosPicker(selection: $item, matching: .images) {
@@ -37,8 +43,16 @@ struct AvatarPicker: View {
             guard let newItem else { return }
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let img = UIImage(data: data),
-                   let jpeg = try? ImageCodec.avatar(img) {
+                   let img = UIImage(data: data) {
+                    // 巨大な画像は先に縮めておく (切り抜き操作を軽くするため)
+                    cropSource = CropSource(image: ImageCodec.resize(img, maxSide: 2400))
+                }
+                item = nil
+            }
+        }
+        .fullScreenCover(item: $cropSource) { source in
+            AvatarCropView(image: source.image) { cropped in
+                if let jpeg = try? ImageCodec.avatar(cropped) {
                     avatar = jpeg
                 }
             }
@@ -46,7 +60,145 @@ struct AvatarPicker: View {
     }
 }
 
-// MARK: - Onboarding
+/// ピンチで拡大・ドラッグで移動して、円形に切り抜く
+struct AvatarCropView: View {
+    let image: UIImage
+    let onDone: (UIImage) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+    @State private var side: CGFloat = 1
+
+    private let maxScale: CGFloat = 6
+
+    private func baseScale(_ side: CGFloat) -> CGFloat {
+        max(side / max(image.size.width, 1), side / max(image.size.height, 1))
+    }
+
+    private func clamped(_ proposed: CGSize, scale: CGFloat, side: CGFloat) -> CGSize {
+        let s = baseScale(side) * scale
+        let maxX = max(0, (image.size.width * s - side) / 2)
+        let maxY = max(0, (image.size.height * s - side) / 2)
+        return CGSize(
+            width: min(max(proposed.width, -maxX), maxX),
+            height: min(max(proposed.height, -maxY), maxY)
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { geo in
+                let side = max(min(geo.size.width, geo.size.height) - 40, 1)
+                let s = baseScale(side) * scale
+
+                ZStack {
+                    Color.black
+                    Image(uiImage: image)
+                        .resizable()
+                        .frame(width: image.size.width * s, height: image.size.height * s)
+                        .offset(offset)
+                    CropMask(side: side)
+                        .fill(Color.black.opacity(0.62), style: FillStyle(eoFill: true))
+                        .allowsHitTesting(false)
+                    Circle()
+                        .stroke(.white.opacity(0.9), lineWidth: 1.5)
+                        .frame(width: side, height: side)
+                        .allowsHitTesting(false)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                .contentShape(Rectangle())
+                .gesture(
+                    SimultaneousGesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                scale = min(max(lastScale * value.magnification, 1), maxScale)
+                                offset = clamped(offset, scale: scale, side: side)
+                            }
+                            .onEnded { _ in
+                                lastScale = scale
+                                lastOffset = offset
+                            },
+                        DragGesture()
+                            .onChanged { value in
+                                let proposed = CGSize(
+                                    width: lastOffset.width + value.translation.width,
+                                    height: lastOffset.height + value.translation.height
+                                )
+                                offset = clamped(proposed, scale: scale, side: side)
+                            }
+                            .onEnded { _ in
+                                lastOffset = offset
+                            }
+                    )
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.smooth) {
+                        scale = scale > 1.01 ? 1 : 2
+                        lastScale = scale
+                        offset = clamped(offset, scale: scale, side: side)
+                        lastOffset = offset
+                    }
+                }
+                .onAppear { self.side = side }
+                .onChange(of: geo.size) { self.side = side }
+            }
+            .ignoresSafeArea(edges: .bottom)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+            .navigationTitle("切り抜き")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("キャンセル", systemImage: "xmark") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完了", systemImage: "checkmark") {
+                        onDone(cropped())
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    Text("ピンチで拡大・ドラッグで位置を調整")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func cropped() -> UIImage {
+        let s = baseScale(side) * scale
+        let w = image.size.width, h = image.size.height
+        let originX = ((w * s - side) / 2 - offset.width) / s
+        let originY = ((h * s - side) / 2 - offset.height) / s
+        let cropSide = side / s
+        let out: CGFloat = 640
+        let k = out / cropSide
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: out, height: out), format: format).image { _ in
+            image.draw(in: CGRect(x: -originX * k, y: -originY * k, width: w * k, height: h * k))
+        }
+    }
+}
+
+/// 画面全体から中央の円をくり抜いた形
+struct CropMask: Shape {
+    let side: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path(rect)
+        p.addEllipse(in: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side))
+        return p
+    }
+}
+
+/ MARK: - Onboarding
 
 struct ProfileSetupView: View {
     @Environment(SessionStore.self) private var session
@@ -107,7 +259,7 @@ struct ProfileSetupView: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 50)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.primaryFill)
                     .disabled(!canSave)
                     .padding(.horizontal, 24)
 

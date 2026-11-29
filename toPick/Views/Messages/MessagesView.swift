@@ -318,27 +318,11 @@ struct ChatView: View {
                 .padding(.horizontal, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("メッセージ", text: $text, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                Button {
-                    send()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.headline)
-                        .frame(width: 40, height: 40)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+            ComposerBar(text: $text, placeholder: "メッセージ", sending: sending, focus: $focused) {
+                send()
             }
-            .padding(.horizontal, 12)
         }
-        .padding(.vertical, 8)
+        .padding(.top, 4)
     }
 
     private func reply(to message: ChatMessage) {

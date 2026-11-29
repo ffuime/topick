@@ -8,6 +8,12 @@ struct TimelineView: View {
     @State private var showNotifications = false
     @State private var showExtra = false
     @State private var extraArmed = true
+    @State private var overscroll: CGFloat = 0
+
+    /// +αトピックを開くのに必要なオーバースクロール量
+    private let extraThreshold: CGFloat = 40
+
+    private var canOpenExtra: Bool { feed.reachedEnd && session.regularTopicsDone }
 
     var body: some View {
         NavigationStack {
@@ -38,12 +44,14 @@ struct TimelineView: View {
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
                 return geo.contentOffset.y - max(maxOffset, 0)
-            } action: { _, overscroll in
-                if overscroll > 80, extraArmed, feed.reachedEnd {
+            } action: { _, value in
+                overscroll = max(value, 0)
+                guard canOpenExtra else { return }
+                if value >= extraThreshold, extraArmed {
                     extraArmed = false
                     Haptics.success()
                     showExtra = true
-                } else if overscroll < 4 {
+                } else if value < 4 {
                     extraArmed = true
                 }
             }
@@ -123,13 +131,13 @@ struct TimelineView: View {
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 24)
                 }
-                Image(systemName: "chevron.compact.up")
-                    .font(.title2)
-                    .foregroundStyle(.tertiary)
-                Text("さらにスクロールして\n+αトピックを見る")
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
+                if session.regularTopicsDone {
+                    OverscrollIndicator(progress: overscroll / extraThreshold)
+                    Text("さらにスクロールして\n+αトピックを見る")
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 72)
@@ -138,42 +146,74 @@ struct TimelineView: View {
     }
 }
 
-/// 左上の「すべて / 友だち」切り替え
-struct FeedModePicker: View {
-    @Binding var mode: FeedMode
-    @Namespace private var ns
+/// オーバースクロールの進み具合を示すリング
+struct OverscrollIndicator: View {
+    let progress: CGFloat
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(FeedMode.allCases) { m in
-                Button {
-                    Haptics.tap()
-                    withAnimation(.snappy) { mode = m }
-                } label: {
-                    Label(m.title, systemImage: m.symbol)
-                        .font(.subheadline.weight(.semibold))
-                        .labelStyle(.titleAndIcon)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(mode == m ? Color(.systemBackground) : .primary)
-                        .background {
-                            if mode == m {
-                                Capsule()
-                                    .fill(Color.primary)
-                                    .matchedGeometryEffect(id: "seg", in: ns)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+        let p = min(max(progress, 0), 1)
+        ZStack {
+            Circle()
+                .stroke(Color.secondary.opacity(0.25), lineWidth: 3)
+            Circle()
+                .trim(from: 0, to: p)
+                .stroke(Color.primary, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Image(systemName: p >= 1 ? "sparkles" : "chevron.up")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(p >= 1 ? Color.primary : Color.secondary)
+                .contentTransition(.symbolEffect(.replace))
         }
-        .padding(3)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .frame(width: 40, height: 40)
+        .scaleEffect(1 + p * 0.15)
+        .animation(.snappy(duration: 0.15), value: p >= 1)
     }
 }
 
-/// タイムライン最上部のカメラ (3Dモデルは後で差し替え予定のため 2D で描画)
+/// 左上の「すべて / 友だち」セグメントコントロール
+struct FeedModePicker: View {
+    @Binding var mode: FeedMode
+
+    var body: some View {
+        Picker("表示", selection: $mode) {
+            ForEach(FeedMode.allCases) { m in
+                Image(uiImage: SegmentLabel.image(symbol: m.symbol, title: m.title))
+                    .accessibilityLabel(m.title)
+                    .tag(m)
+            }
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .sensoryFeedback(.selection, trigger: mode)
+    }
+}
+
+/// UISegmentedControl はアイコンと文字を同時に表示できないため、1枚の画像にまとめる
+enum SegmentLabel {
+    @MainActor private static var cache: [String: UIImage] = [:]
+
+    @MainActor
+    static func image(symbol: String, title: String) -> UIImage {
+        let key = symbol + title
+        if let hit = cache[key] { return hit }
+        let font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(font: font)
+        let sym = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(.black, renderingMode: .alwaysOriginal) ?? UIImage()
+        let text = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: UIColor.black])
+        let ts = text.size()
+        let gap: CGFloat = 5
+        let h = ceil(max(sym.size.height, ts.height))
+        let size = CGSize(width: ceil(sym.size.width + gap + ts.width), height: h)
+        let img = UIGraphicsImageRenderer(size: size).image { _ in
+            sym.draw(at: CGPoint(x: 0, y: (h - sym.size.height) / 2))
+            text.draw(at: CGPoint(x: sym.size.width + gap, y: (h - ts.height) / 2))
+        }.withRenderingMode(.alwaysTemplate)
+        cache[key] = img
+        return img
+    }
+}
+
+// タイムライン最上部のカメラ (3Dモデルは後で差し替え予定のため 2D で描画)
 struct CameraHero: View {
     @Environment(SessionStore.self) private var session
     let action: () -> Void
