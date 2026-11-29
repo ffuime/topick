@@ -85,7 +85,13 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)|\*\*" || true
-          grep -q "BUILD SUCCEEDED" build.log
+          if ! grep -q "BUILD SUCCEEDED" build.log; then
+            # コンパイルエラーを注釈として Summary に出す (ログを開かなくても読めるように)
+            grep -E "error: " build.log | sed -E "s#^$GITHUB_WORKSPACE/##" | sort -u | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Upload build log
         if: failure()
