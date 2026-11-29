@@ -1,0 +1,30 @@
+name: Daily Topics
+
+on:
+  schedule:
+    # 19:00 UTC = 04:00 JST (切り替えの5:00より前に、念のため7日先まで用意)
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "既存の日も上書きする"
+        type: boolean
+        default: false
+
+jobs:
+  topics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: scripts/topics
+        run: npm install --no-audit --no-fund
+      - name: Generate topics
+        working-directory: scripts/topics
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FORCE: ${{ inputs.force || 'false' }}
+        run: node generate.mjs

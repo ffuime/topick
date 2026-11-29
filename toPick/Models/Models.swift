@@ -1,0 +1,153 @@
+import Foundation
+import FirebaseFirestore
+
+struct AppUser: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var handle: String
+    var displayName: String
+    var bio: String
+    var avatar: Data?
+    var friends: [String]
+    var createdAt: Date
+    var postCount: Int
+    var streak: Int
+    var lastPostDate: String?
+    var doneTopicIds: [String]
+
+    var uid: String { id ?? "" }
+}
+
+enum Difficulty: Int, CaseIterable {
+    case easy = 1, normal = 2, hard = 3, extreme = 4
+
+    var label: String {
+        switch self {
+        case .easy: "かんたん"
+        case .normal: "ふつう"
+        case .hard: "むずかしい"
+        case .extreme: "+α"
+        }
+    }
+
+    var stars: Int { rawValue }
+}
+
+struct Topic: Codable, Identifiable, Hashable {
+    var id: String
+    var title: String
+    var difficulty: Int
+    var hint: String?
+
+    var level: Difficulty { Difficulty(rawValue: difficulty) ?? .normal }
+}
+
+struct DailyTopics: Codable, Hashable {
+    var date: String
+    var topics: [Topic]
+    var extra: [Topic]
+
+    var all: [Topic] { topics + extra }
+}
+
+struct Post: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var authorId: String
+    var image: Data
+    var topicId: String?
+    var topicTitle: String?
+    var topicDifficulty: Int?
+    var showTag: Bool
+    var caption: String
+    var withIds: [String]
+    var date: String
+    var createdAt: Date
+    var reactions: [String: String]
+    var commentCount: Int
+}
+
+struct PostComment: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var authorId: String
+    var text: String
+    var createdAt: Date
+}
+
+struct Conversation: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var members: [String]
+    var lastMessage: String?
+    var lastSenderId: String?
+    var lastAt: Date?
+    var unread: [String: Int]?
+    var pinnedBy: [String]?
+    var hiddenFor: [String]?
+
+    func other(than me: String) -> String {
+        members.first(where: { $0 != me }) ?? me
+    }
+
+    func unreadCount(for me: String) -> Int { unread?[me] ?? 0 }
+    func isPinned(by me: String) -> Bool { pinnedBy?.contains(me) ?? false }
+    func isHidden(for me: String) -> Bool { hiddenFor?.contains(me) ?? false }
+}
+
+struct ChatMessage: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var senderId: String
+    var text: String
+    var createdAt: Date
+    var replyToId: String?
+    var replyPreview: String?
+    var postId: String?
+    var postTopic: String?
+    var postThumb: Data?
+}
+
+struct AppNotification: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var type: String
+    var fromId: String
+    var postId: String?
+    var text: String
+    var createdAt: Date
+    var read: Bool
+}
+
+struct FriendRequest: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var from: String
+    var to: String
+    var createdAt: Date
+}
+
+struct UserRoute: Hashable {
+    let id: String
+}
+
+struct PostRoute: Hashable {
+    let id: String
+}
+
+enum AppError: LocalizedError {
+    case notSignedIn
+    case handleTaken
+    case invalidHandle
+    case invalidLink
+    case emailInUse
+    case missingEmail
+    case userNotFound
+    case imageTooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .notSignedIn: "サインインしていません。"
+        case .handleTaken: "このハンドルは既に使われています。"
+        case .invalidHandle: "ハンドルは半角英小文字・数字・_ の3〜20文字で入力してください。"
+        case .invalidLink: "ログイン用のリンクではありません。メールのリンクをそのままコピーしてください。"
+        case .emailInUse: "このメールアドレスは別のアカウントで使われています。「既存のアカウントを引き継ぐ」からログインしてください。"
+        case .missingEmail: "メールアドレスを入力してください。"
+        case .userNotFound: "ユーザーが見つかりません。"
+        case .imageTooLarge: "画像を圧縮できませんでした。"
+        }
+    }
+}

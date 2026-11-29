@@ -1,0 +1,29 @@
+{
+  "name": "toPick",
+  "identifier": "com.ffuime.topick.source",
+  "sourceURL": "https://raw.githubusercontent.com/ffuime/topick/main/source.json",
+  "iconURL": "https://raw.githubusercontent.com/ffuime/topick/main/toPick/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+  "website": "https://github.com/ffuime/topick",
+  "apps": [
+    {
+      "name": "toPick",
+      "bundleIdentifier": "com.ffuime.topick",
+      "developerName": "ffuime",
+      "subtitle": "毎日配られるお題を撮るSNS",
+      "localizedDescription": "全員共通のお題が1日数題、難易度別に配られる撮影系SNS。",
+      "iconURL": "https://raw.githubusercontent.com/ffuime/topick/main/toPick/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "tintColor": "#000000",
+      "category": "social",
+      "screenshots": [],
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "お題に合わせて写真を撮影するためにカメラを使用します。",
+          "NSPhotoLibraryUsageDescription": "プロフィール画像を選ぶために写真ライブラリを使用します。"
+        }
+      }
+    }
+  ],
+  "news": []
+}

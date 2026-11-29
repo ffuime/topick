@@ -1,0 +1,106 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // ---- ユーザー ----
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && me() == uid
+        && request.resource.data.friends.size() == 0
+        && request.resource.data.handle is string;
+      // 本人は handle 以外を更新可能
+      allow update: if signedIn() && me() == uid
+        && request.resource.data.handle == resource.data.handle;
+      // 他人は friends に「自分」を追加/削除するだけ可能 (追加は申請が存在する場合のみ)
+      allow update: if signedIn() && me() != uid && onlyChanges(['friends'])
+        && (
+          (request.resource.data.friends.toSet().difference(resource.data.friends.toSet()) == [me()].toSet()
+            && exists(/databases/$(database)/documents/friendRequests/$(uid + '_' + me())))
+          || resource.data.friends.toSet().difference(request.resource.data.friends.toSet()) == [me()].toSet()
+        );
+
+      match /notifications/{nid} {
+        allow read, delete: if signedIn() && me() == uid;
+        allow update: if signedIn() && me() == uid && onlyChanges(['read']);
+        allow create: if signedIn() && request.resource.data.fromId == me();
+      }
+    }
+
+    // ---- ハンドル (一意性) ----
+    match /handles/{handle} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == me()
+        && handle.matches('^[a-z0-9_]{3,20}$');
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.uid == me();
+    }
+
+    // ---- 友だち申請 (ID = from_to) ----
+    match /friendRequests/{rid} {
+      allow read: if signedIn() && (resource.data.from == me() || resource.data.to == me());
+      allow create: if signedIn() && request.resource.data.from == me()
+        && rid == me() + '_' + request.resource.data.to
+        && request.resource.data.to != me();
+      allow delete: if signedIn() && (resource.data.from == me() || resource.data.to == me());
+    }
+
+    // ---- トピック (GitHub Actions が Admin SDK で書き込む) ----
+    match /topics/{date} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ---- 投稿 ----
+    match /posts/{postId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.authorId == me()
+        && request.resource.data.image is bytes
+        && request.resource.data.image.size() < 1000000
+        && request.resource.data.reactions.size() == 0
+        && request.resource.data.commentCount == 0;
+      allow delete: if signedIn() && resource.data.authorId == me();
+      // リアクションは自分のキーのみ、コメント数は +1 のみ
+      allow update: if signedIn() && (
+        (onlyChanges(['reactions'])
+          && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([me()]))
+        || (onlyChanges(['commentCount'])
+          && request.resource.data.commentCount == resource.data.commentCount + 1)
+      );
+
+      match /comments/{cid} {
+        allow read: if signedIn();
+        allow create: if signedIn() && request.resource.data.authorId == me()
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 500;
+        allow delete: if signedIn() && resource.data.authorId == me();
+      }
+    }
+
+    // ---- 通報 ----
+    match /reports/{rid} {
+      allow create: if signedIn() && request.resource.data.reporterId == me();
+    }
+
+    // ---- メッセージ ----
+    match /conversations/{cid} {
+      allow read: if signedIn() && me() in resource.data.members;
+      allow create: if signedIn() && me() in request.resource.data.members
+        && request.resource.data.members.size() == 2;
+      allow update: if signedIn() && me() in resource.data.members
+        && request.resource.data.members == resource.data.members;
+
+      match /messages/{mid} {
+        allow read: if signedIn() && me() in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
+        allow create: if signedIn() && request.resource.data.senderId == me()
+          && me() in getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members;
+      }
+    }
+  }
+}

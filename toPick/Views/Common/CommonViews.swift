@@ -1,0 +1,186 @@
+import SwiftUI
+
+/// アバター画像 (未設定ならイニシャル)
+struct AvatarView: View {
+    let user: AppUser?
+    var size: CGFloat = 40
+
+    var body: some View {
+        ZStack {
+            if let id = user?.id,
+               let img = ImageCache.shared.image(for: "avatar-\(id)-\(user?.avatar?.count ?? 0)", data: user?.avatar) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Circle().fill(Color(.systemGray4))
+                Text(String(user?.displayName.first ?? " "))
+                    .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+}
+
+/// uid からユーザーを読み込んで表示するためのヘルパー
+struct UserAvatar: View {
+    @Environment(UserCache.self) private var users
+    let id: String
+    var size: CGFloat = 40
+
+    var body: some View {
+        AvatarView(user: users.users[id], size: size)
+            .task(id: id) { await users.load(id) }
+    }
+}
+
+struct UserName: View {
+    @Environment(UserCache.self) private var users
+    let id: String
+    var handle = false
+
+    var body: some View {
+        let u = users.users[id]
+        Text(handle ? "@\(u?.handle ?? "…")" : (u?.displayName ?? "…"))
+            .task(id: id) { await users.load(id) }
+    }
+}
+
+/// 難易度の星
+struct DifficultyBadge: View {
+    let difficulty: Int
+
+    var body: some View {
+        let level = Difficulty(rawValue: difficulty) ?? .normal
+        HStack(spacing: 1) {
+            ForEach(0..<min(level.stars, 4), id: \.self) { _ in
+                Image(systemName: "star.fill")
+            }
+        }
+        .font(.system(size: 9, weight: .bold))
+        .foregroundStyle(color(level))
+    }
+
+    private func color(_ level: Difficulty) -> Color {
+        switch level {
+        case .easy: .green
+        case .normal: .orange
+        case .hard: .red
+        case .extreme: .purple
+        }
+    }
+}
+
+/// 投稿上に表示する「#トピック」タグ。右肩上がりに少し傾ける
+struct TopicTag: View {
+    let title: String
+    var fontSize: CGFloat = 17
+
+    var body: some View {
+        Text("#\(title)")
+            .font(.system(size: fontSize, weight: .heavy))
+            .foregroundStyle(.black)
+            .lineLimit(1)
+            .padding(.horizontal, fontSize * 0.55)
+            .padding(.vertical, fontSize * 0.28)
+            .background(.white)
+            .rotationEffect(.degrees(-3.5))
+    }
+}
+
+/// 写真に重ねるキャプション。最大2行・収まらなければ縮小
+struct CaptionText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 28, weight: .bold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.25)
+            .shadow(color: .black.opacity(0.45), radius: 6, y: 1)
+            .padding(.horizontal, 36)
+    }
+}
+
+/// 3:4 の写真
+struct PhotoFrame: View {
+    let image: UIImage?
+
+    var body: some View {
+        Color(.secondarySystemBackground)
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    ProgressView()
+                }
+            }
+            .clipped()
+    }
+}
+
+/// 友だち選択グリッド (メッセージ送信・一緒にいた人)
+struct FriendGrid: View {
+    @Environment(SessionStore.self) private var session
+    @Environment(UserCache.self) private var users
+    @Binding var selection: Set<String>
+    var multiple = true
+
+    var body: some View {
+        let friends = session.friends
+        if friends.isEmpty {
+            ContentUnavailableView("友だちがいません", systemImage: "person.2", description: Text("アカウントタブから友だちを追加しましょう"))
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 16) {
+                ForEach(friends, id: \.self) { id in
+                    let selected = selection.contains(id)
+                    Button {
+                        Haptics.tap()
+                        if selected {
+                            selection.remove(id)
+                        } else {
+                            if !multiple { selection.removeAll() }
+                            selection.insert(id)
+                        }
+                    } label: {
+                        VStack(spacing: 6) {
+                            UserAvatar(id: id, size: 58)
+                                .padding(3)
+                                .overlay {
+                                    Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.5)
+                                }
+                                .overlay(alignment: .bottomTrailing) {
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.title3)
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(Color(.systemBackground), Color.accentColor)
+                                    }
+                                }
+                            UserName(id: id)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .task { await users.load(friends) }
+        }
+    }
+}
+
+extension View {
+    /// 写真の上に置く要素の共通シャドウ
+    func overlayShadow() -> some View {
+        shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+    }
+}

@@ -1,0 +1,602 @@
+import SwiftUI
+import AVFoundation
+
+struct CameraScreen: View {
+    let initialTopic: Topic?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SessionStore.self) private var session
+    @State private var camera = CameraController()
+
+    @State private var captured: UIImage?
+    @State private var selectedTopic: Topic?
+    @State private var showTag = true
+    @State private var caption = ""
+    @State private var editingCaption = false
+    @State private var withIds: Set<String> = []
+    @State private var showWithPicker = false
+    @State private var showTopics = false
+
+    @State private var dragOffset: CGFloat = 0
+    @State private var closing = false
+    @State private var frontFlash = false
+    @State private var blink = false
+    @State private var capturing = false
+    @State private var sending = false
+    @State private var errorMessage: String?
+    @State private var pinchStart: CGFloat?
+    @FocusState private var captionFocused: Bool
+
+    init(initialTopic: Topic?) {
+        self.initialTopic = initialTopic
+        _selectedTopic = State(initialValue: initialTopic)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let progress = min(max(dragOffset / max(geo.size.height, 1), 0), 1)
+            content
+                .frame(width: geo.size.width, height: geo.size.height)
+                .background(Color.black)
+                .clipShape(RoundedRectangle(cornerRadius: dragOffset > 0 ? 44 : 0, style: .continuous))
+                .scaleEffect(1 - progress * 0.18, anchor: .top)
+                .offset(y: dragOffset * 0.85)
+                .simultaneousGesture(dismissGesture(height: geo.size.height))
+        }
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+        .statusBarHidden(dragOffset == 0)
+        .task { await camera.start() }
+        .onDisappear { camera.stop() }
+        .onChange(of: captionFocused) { _, focused in
+            if !focused && editingCaption { finishCaption() }
+        }
+        .sheet(isPresented: $showTopics) {
+            TopicsSheet(mode: .pick) { topic in
+                withAnimation(.snappy) { selectedTopic = topic }
+            }
+        }
+        .sheet(isPresented: $showWithPicker) {
+            NavigationStack {
+                ScrollView {
+                    FriendGrid(selection: $withIds)
+                        .padding()
+                }
+                .navigationTitle("一緒にいた人")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完了", systemImage: "checkmark") { showWithPicker = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .alert("投稿できませんでした", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    // MARK: - Layout
+
+    private var content: some View {
+        VStack(spacing: 14) {
+            topBar
+            photoArea
+                .layoutPriority(1)
+            if captured == nil {
+                captureControls
+            } else {
+                reviewControls
+            }
+            Spacer(minLength: 0)
+        }
+        .safeAreaPadding(.top, 54)
+        .safeAreaPadding(.bottom, 30)
+        .overlay {
+            if frontFlash {
+                Color.white.ignoresSafeArea()
+            }
+        }
+        .overlay {
+            Color.black.opacity(blink ? 0.85 : 0)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button {
+                close()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 18, weight: .bold))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("閉じる")
+
+            Spacer()
+
+            if let topic = selectedTopic, captured == nil {
+                Text("#\(topic.title)")
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .glassEffect(.regular, in: .capsule)
+                    .transition(.opacity.combined(with: .scale))
+            }
+
+            Spacer()
+
+            Button {
+                showTopics = true
+            } label: {
+                Image(systemName: "doc.questionmark.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("今日のトピック")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var photoArea: some View {
+        Color.black
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
+                if let captured {
+                    Image(uiImage: captured)
+                        .resizable()
+                        .scaledToFill()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.smooth) { editingCaption = true }
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(60))
+                                captionFocused = true
+                            }
+                        }
+                } else {
+                    livePreview
+                }
+            }
+            .overlay { if captured != nil { reviewOverlay } }
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(.horizontal, 10)
+    }
+
+    @ViewBuilder
+    private var livePreview: some View {
+        switch camera.isAuthorized {
+        case .some(false):
+            VStack(spacing: 12) {
+                Image(systemName: "camera.fill").font(.largeTitle)
+                Text("カメラへのアクセスが許可されていません")
+                    .font(.subheadline)
+                Button("設定を開く") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .buttonStyle(.glass)
+            }
+            .foregroundStyle(.white)
+        default:
+            GeometryReader { geo in
+                CameraPreview(session: camera.session)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                if pinchStart == nil { pinchStart = camera.zoom }
+                                camera.setZoom((pinchStart ?? 1) * value.magnification)
+                            }
+                            .onEnded { _ in pinchStart = nil }
+                    )
+                    .onTapGesture { location in
+                        let p = CGPoint(x: location.y / geo.size.height, y: 1 - location.x / geo.size.width)
+                        camera.focus(at: p)
+                    }
+            }
+            .overlay(alignment: .bottom) {
+                zoomSelector.padding(.bottom, 14)
+            }
+        }
+    }
+
+    private var zoomSelector: some View {
+        HStack(spacing: 4) {
+            ForEach(camera.zoomPresets, id: \.self) { preset in
+                let active = isActivePreset(preset)
+                Button {
+                    Haptics.tap()
+                    camera.rampZoom(to: preset)
+                } label: {
+                    Text(active ? zoomLabel(camera.zoom) + "×" : zoomLabel(preset))
+                        .font(.system(size: active ? 13 : 11, weight: .bold))
+                        .foregroundStyle(active ? .yellow : .white)
+                        .frame(width: 38, height: 38)
+                        .background(.black.opacity(active ? 0.55 : 0.3), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func isActivePreset(_ preset: CGFloat) -> Bool {
+        let presets = camera.zoomPresets
+        guard let idx = presets.firstIndex(of: preset) else { return false }
+        let next = idx + 1 < presets.count ? presets[idx + 1] : .infinity
+        return camera.zoom >= preset - 0.01 && camera.zoom < next - 0.01
+    }
+
+    private func zoomLabel(_ z: CGFloat) -> String {
+        if abs(z - z.rounded()) < 0.05 { return String(Int(z.rounded())) }
+        return String(format: "%.1f", z)
+    }
+
+    private var captureControls: some View {
+        HStack {
+            Button {
+                Haptics.tap()
+                camera.flash = camera.flash == .off ? .on : .off
+            } label: {
+                Image(systemName: camera.flash == .on ? "bolt.fill" : "bolt.slash.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(camera.flash == .on ? .yellow : .white)
+                    .frame(width: 52, height: 52)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("フラッシュ")
+
+            Spacer()
+
+            Button {
+                shoot()
+            } label: {
+                ZStack {
+                    Circle().strokeBorder(.white, lineWidth: 5)
+                        .frame(width: 82, height: 82)
+                    Circle().fill(.white)
+                        .frame(width: capturing ? 58 : 66, height: capturing ? 58 : 66)
+                }
+                .animation(.snappy, value: capturing)
+            }
+            .buttonStyle(.plain)
+            .disabled(capturing || camera.isAuthorized != true)
+            .accessibilityLabel("撮影")
+
+            Spacer()
+
+            Button {
+                Haptics.tap()
+                withAnimation(.smooth) { camera.switchCamera() }
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("カメラを切り替え")
+        }
+        .padding(.horizontal, 36)
+        .padding(.top, 8)
+    }
+
+    // MARK: - Review
+
+    private var reviewOverlay: some View {
+        ZStack {
+            if editingCaption {
+                Color.black.opacity(0.35)
+                    .onTapGesture { finishCaption() }
+            }
+
+            // キャプション
+            Group {
+                if editingCaption {
+                    TextField("キャプションを追加", text: $caption, axis: .vertical)
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(1...3)
+                        .focused($captionFocused)
+                        .submitLabel(.done)
+                        .padding(.horizontal, 36)
+                        .onChange(of: caption) { _, new in
+                            if new.contains("\n") {
+                                caption = new.replacingOccurrences(of: "\n", with: "")
+                                finishCaption()
+                            }
+                            if caption.count > 60 { caption = String(caption.prefix(60)) }
+                        }
+                } else if !caption.isEmpty {
+                    CaptionText(text: caption)
+                        .allowsHitTesting(false)
+                } else {
+                    Label("タップしてキャプション", systemImage: "character.cursor.ibeam")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.3), in: Capsule())
+                        .allowsHitTesting(false)
+                }
+            }
+            .offset(y: editingCaption ? -40 : 56)
+
+            // タグ
+            if showTag, let topic = selectedTopic, !editingCaption {
+                TopicTag(title: topic.title)
+                    .padding(.leading, 16)
+                    .padding(.bottom, 92)
+                    .padding(.trailing, 60)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .allowsHitTesting(false)
+            }
+
+            // 取り直す
+            if !editingCaption {
+                Button {
+                    retake()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .accessibilityLabel("取り直す")
+
+                withRow
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+    }
+
+    /// 写真にかぶさる「一緒にいた人」
+    private var withRow: some View {
+        Button {
+            showWithPicker = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.fill")
+                    .font(.footnote)
+                if withIds.isEmpty {
+                    Text("一緒にいた人を追加")
+                        .font(.footnote.weight(.semibold))
+                } else {
+                    HStack(spacing: -8) {
+                        ForEach(Array(withIds.prefix(5)), id: \.self) { id in
+                            UserAvatar(id: id, size: 26)
+                                .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1.5))
+                        }
+                    }
+                    Text(withIds.count == 1 ? "と一緒" : "ほか\(withIds.count)人と一緒")
+                        .font(.footnote.weight(.semibold))
+                }
+                Image(systemName: "plus.circle.fill")
+                    .font(.footnote)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private var reviewControls: some View {
+        VStack(spacing: 12) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    topicChip(nil)
+                    ForEach(session.today?.all ?? []) { topic in
+                        topicChip(topic)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+
+            if selectedTopic != nil {
+                Toggle(isOn: $showTag.animation(.snappy)) {
+                    Label("写真に #タグ を表示", systemImage: "number")
+                        .font(.subheadline.weight(.medium))
+                }
+                .tint(.white)
+                .padding(.horizontal, 22)
+            }
+
+            Button {
+                send()
+            } label: {
+                HStack(spacing: 10) {
+                    if sending {
+                        ProgressView().tint(.black)
+                    } else {
+                        Text("送信")
+                            .font(.title3.weight(.heavy))
+                        Image(systemName: "paperplane.fill")
+                            .font(.title3.weight(.bold))
+                            .rotationEffect(.degrees(45))
+                    }
+                }
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .background(.white, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(sending)
+            .padding(.horizontal, 16)
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func topicChip(_ topic: Topic?) -> some View {
+        let selected = selectedTopic?.id == topic?.id
+        return Button {
+            Haptics.tap()
+            withAnimation(.snappy) { selectedTopic = topic }
+        } label: {
+            HStack(spacing: 6) {
+                if let topic {
+                    DifficultyBadge(difficulty: topic.difficulty)
+                    Text(topic.title)
+                } else {
+                    Text("トピックなし")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(selected ? .black : .white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(selected ? Color.white : Color.white.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Actions
+
+    private func dismissGesture(height: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 20)
+            .onChanged { value in
+                guard !captionFocused, pinchStart == nil, !closing else { return }
+                let dy = value.translation.height
+                if dragOffset > 0 || (dy > 0 && abs(dy) > abs(value.translation.width) * 1.2) {
+                    dragOffset = max(dy, 0)
+                }
+            }
+            .onEnded { value in
+                guard dragOffset > 0 else { return }
+                if dragOffset > 140 || value.predictedEndTranslation.height > 520 {
+                    close(from: height)
+                } else {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragOffset = 0 }
+                }
+            }
+    }
+
+    private func close(from height: CGFloat? = nil) {
+        guard !closing else { return }
+        closing = true
+        camera.stop()
+        if let height {
+            withAnimation(.easeOut(duration: 0.22)) { dragOffset = height * 1.2 }
+            Task {
+                try? await Task.sleep(for: .milliseconds(200))
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { dismiss() }
+            }
+        } else {
+            dismiss()
+        }
+    }
+
+    private func shoot() {
+        guard !capturing else { return }
+        capturing = true
+        Haptics.tap()
+        Task {
+            let useFrontFlash = camera.flash == .on && camera.position == .front
+            if useFrontFlash {
+                frontFlash = true
+                try? await Task.sleep(for: .milliseconds(320))
+            }
+            let image = await camera.capture()
+            frontFlash = false
+            withAnimation(.linear(duration: 0.06)) { blink = true }
+            try? await Task.sleep(for: .milliseconds(80))
+            withAnimation(.easeOut(duration: 0.2)) { blink = false }
+            if let image {
+                withAnimation(.smooth) { captured = image }
+                camera.stop()
+            } else {
+                errorMessage = "撮影に失敗しました。もう一度お試しください。"
+            }
+            capturing = false
+        }
+    }
+
+    private func retake() {
+        Haptics.tap()
+        withAnimation(.smooth) {
+            captured = nil
+            caption = ""
+            editingCaption = false
+        }
+        Task { await camera.start() }
+    }
+
+    private func finishCaption() {
+        captionFocused = false
+        withAnimation(.smooth) {
+            editingCaption = false
+            caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private func send() {
+        guard let image = captured, let me = session.me else { return }
+        finishCaption()
+        sending = true
+        Task {
+            do {
+                try await PostService.create(
+                    image: image,
+                    topic: selectedTopic,
+                    showTag: showTag,
+                    caption: caption,
+                    withIds: Array(withIds),
+                    me: me
+                )
+                Haptics.success()
+                session.feedVersion += 1
+                close()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            sending = false
+        }
+    }
+}
+
+/// AVCaptureVideoPreviewLayer を表示するビュー
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+
+    func makeUIView(context: Context) -> PreviewView {
+        let view = PreviewView()
+        view.backgroundColor = .black
+        view.previewLayer.session = session
+        view.previewLayer.videoGravity = .resizeAspectFill
+        return view
+    }
+
+    func updateUIView(_ uiView: PreviewView, context: Context) {}
+}

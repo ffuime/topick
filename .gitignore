@@ -1,0 +1,12 @@
+*.xcodeproj/
+build/
+DerivedData/
+*.ipa
+.DS_Store
+xcuserdata/
+GoogleService-Info.plist
+node_modules/
+service-account*.json
+toPick/Info.plist
+Payload/
+build.log
