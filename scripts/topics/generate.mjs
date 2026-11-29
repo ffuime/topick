@@ -11,12 +11,26 @@ import { getFirestore } from "firebase-admin/firestore";
 const DAYS_AHEAD = Number(process.env.DAYS_AHEAD ?? 7);
 const FORCE = process.env.FORCE === "true";
 
-const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
-if (!raw) {
-  console.error("FIREBASE_SERVICE_ACCOUNT が設定されていません");
+// 失敗理由を GitHub Actions の注釈 (Summary 画面に表示される) として出す
+function fail(message) {
+  console.log(`::error title=Daily Topics::${String(message).replace(/\r?\n/g, " ").slice(0, 900)}`);
   process.exit(1);
 }
-const credentials = JSON.parse(raw.trim().startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8"));
+process.on("unhandledRejection", (e) => fail(e?.stack ?? e?.message ?? e));
+process.on("uncaughtException", (e) => fail(e?.stack ?? e?.message ?? e));
+
+const raw = (process.env.FIREBASE_SERVICE_ACCOUNT ?? "").trim();
+if (!raw) fail("Secret FIREBASE_SERVICE_ACCOUNT が空です。リポジトリの Settings → Secrets and variables → Actions に登録してください。");
+let credentials;
+try {
+  credentials = JSON.parse(raw.startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8"));
+} catch (e) {
+  fail(`FIREBASE_SERVICE_ACCOUNT を JSON として読めません (先頭: ${raw.slice(0, 12)}…)。サービスアカウントの JSON ファイルの中身を丸ごと貼り付けてください。 ${e.message}`);
+}
+if (credentials.type !== "service_account" || !credentials.private_key || !credentials.project_id) {
+  fail(`FIREBASE_SERVICE_ACCOUNT がサービスアカウント鍵ではありません (type=${credentials.type}, keys=${Object.keys(credentials).join(",")})。GoogleService-Info.plist ではなく「プロジェクトの設定 → サービスアカウント → 新しい秘密鍵を生成」の JSON を使ってください。`);
+}
+console.log(`project: ${credentials.project_id}`);
 initializeApp({ credential: cert(credentials) });
 const db = getFirestore();
 
@@ -76,15 +90,19 @@ function build(date) {
   };
 }
 
-for (let d = 0; d <= DAYS_AHEAD; d++) {
-  const date = topicDate(d);
-  const ref = db.collection("topics").doc(date);
-  const snap = await ref.get();
-  if (snap.exists && !FORCE) {
-    console.log(`${date}: 既存のためスキップ`);
-    continue;
+try {
+  for (let d = 0; d <= DAYS_AHEAD; d++) {
+    const date = topicDate(d);
+    const ref = db.collection("topics").doc(date);
+    const snap = await ref.get();
+    if (snap.exists && !FORCE) {
+      console.log(`${date}: 既存のためスキップ`);
+      continue;
+    }
+    const doc = build(date);
+    await ref.set(doc);
+    console.log(`${date}: ${doc.topics.map((x) => x.title).join(" / ")} | +α ${doc.extra.map((x) => x.title).join(" / ")}`);
   }
-  const doc = build(date);
-  await ref.set(doc);
-  console.log(`${date}: ${doc.topics.map((x) => x.title).join(" / ")} | +α ${doc.extra.map((x) => x.title).join(" / ")}`);
+} catch (e) {
+  fail(`Firestore への書き込みに失敗しました: ${e.code ?? ""} ${e.message}`);
 }
