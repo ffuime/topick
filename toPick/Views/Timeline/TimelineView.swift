@@ -11,7 +11,9 @@ struct TimelineView: View {
     @State private var overscroll: CGFloat = 0
 
     /// +αトピックを開くのに必要なオーバースクロール量
-    private let extraThreshold: CGFloat = 40
+    private let extraThreshold: CGFloat = 30
+    /// リングが満ち始める位置 (末端に着く手前から反応させる)
+    private let extraLead: CGFloat = 70
 
     private var canOpenExtra: Bool { feed.reachedEnd && session.regularTopicsDone }
 
@@ -45,7 +47,7 @@ struct TimelineView: View {
                 let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
                 return geo.contentOffset.y - max(maxOffset, 0)
             } action: { _, value in
-                overscroll = max(value, 0)
+                overscroll = value
                 guard canOpenExtra else { return }
                 if value >= extraThreshold, extraArmed {
                     extraArmed = false
@@ -95,7 +97,7 @@ struct TimelineView: View {
                 TopicsSheet(mode: .today)
             }
             .sheet(isPresented: $showExtra) {
-                TopicsSheet(mode: .extra)
+                TopicsSheet(mode: .today, revealExtra: true)
             }
             .sheet(isPresented: $showNotifications) {
                 NotificationsView()
@@ -132,7 +134,7 @@ struct TimelineView: View {
                         .padding(.bottom, 24)
                 }
                 if session.regularTopicsDone {
-                    OverscrollIndicator(progress: overscroll / extraThreshold)
+                    OverscrollIndicator(progress: (overscroll + extraLead) / (extraThreshold + extraLead))
                     Text("さらにスクロールして\n+αトピックを見る")
                         .font(.subheadline.weight(.semibold))
                         .multilineTextAlignment(.center)
@@ -140,8 +142,8 @@ struct TimelineView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 72)
-            .padding(.bottom, 140)
+            .padding(.top, 48)
+            .padding(.bottom, 24)
         }
     }
 }

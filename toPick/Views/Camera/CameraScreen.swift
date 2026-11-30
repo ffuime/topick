@@ -19,6 +19,7 @@ struct CameraScreen: View {
 
     @State private var dragOffset: CGFloat = 0
     @State private var closing = false
+    @State private var confirmDiscard = false
     @State private var frontFlash = false
     @State private var blink = false
     @State private var capturing = false
@@ -72,6 +73,12 @@ struct CameraScreen: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .alert("撮影した写真を破棄しますか？", isPresented: $confirmDiscard) {
+            Button("破棄して閉じる", role: .destructive) { close() }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("投稿していない写真は保存されません。")
+        }
         .alert("投稿できませんでした", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK") {}
         } message: {
@@ -109,7 +116,7 @@ struct CameraScreen: View {
     private var topBar: some View {
         HStack {
             Button {
-                close()
+                requestClose()
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 18, weight: .bold))
@@ -418,33 +425,45 @@ struct CameraScreen: View {
             .scrollIndicators(.hidden)
 
             if selectedTopic != nil {
-                Toggle(isOn: $showTag.animation(.snappy)) {
-                    Label("写真に #タグ を表示", systemImage: "number")
-                        .font(.subheadline.weight(.medium))
+                Button {
+                    Haptics.tap()
+                    withAnimation(.snappy) { showTag.toggle() }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: showTag ? "checkmark.circle.fill" : "circle")
+                            .contentTransition(.symbolEffect(.replace))
+                        Text("写真に #タグ を表示")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(showTag ? 1 : 0.55))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(showTag ? 0.16 : 0.06), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(showTag ? 0 : 0.2), lineWidth: 1))
                 }
-                .tint(.white)
-                .padding(.horizontal, 22)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(showTag ? .isSelected : [])
             }
 
             Button {
                 send()
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     if sending {
-                        ProgressView().tint(.black)
+                        ProgressView().tint(.white)
                     } else {
                         Text("送信")
-                            .font(.title3.weight(.heavy))
+                            .font(.system(size: 26, weight: .heavy))
                         Image(systemName: "paperplane.fill")
-                            .font(.title3.weight(.bold))
+                            .font(.system(size: 24, weight: .bold))
                             .rotationEffect(.degrees(45))
                     }
                 }
-                .foregroundStyle(.black)
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 60)
-                .background(.white, in: Capsule())
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle())
             .disabled(sending)
             .padding(.horizontal, 16)
         }
@@ -489,11 +508,27 @@ struct CameraScreen: View {
             .onEnded { value in
                 guard dragOffset > 0 else { return }
                 if dragOffset > 140 || value.predictedEndTranslation.height > 520 {
-                    close(from: height)
+                    if needsDiscardConfirm {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragOffset = 0 }
+                        confirmDiscard = true
+                    } else {
+                        close(from: height)
+                    }
                 } else {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragOffset = 0 }
                 }
             }
+    }
+
+    /// 撮影後 (未投稿) に閉じる時は確認する
+    private var needsDiscardConfirm: Bool { captured != nil && !sending }
+
+    private func requestClose() {
+        if needsDiscardConfirm {
+            confirmDiscard = true
+        } else {
+            close()
+        }
     }
 
     private func close(from height: CGFloat? = nil) {
@@ -599,4 +634,15 @@ struct CameraPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {}
+}
+
+/// 背景なし。押した時に縮んで少し薄くなるだけのボタン
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+            .sensoryFeedback(.impact(weight: .medium), trigger: configuration.isPressed) { _, pressed in pressed }
+    }
 }

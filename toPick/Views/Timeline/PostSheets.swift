@@ -153,37 +153,52 @@ struct SendPostSheet: View {
 // MARK: - Topics
 
 struct TopicsSheet: View {
-    enum Mode { case today, extra, pick }
+    enum Mode { case today, pick }
 
     @Environment(SessionStore.self) private var session
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     let mode: Mode
+    /// オーバースクロールから開いた時: +α をアニメーションで一覧に追加する
+    var revealExtra = false
     var onPick: ((Topic) -> Void)? = nil
+
+    @State private var revealed = false
+    @State private var detent: PresentationDetent = .medium
+
+    private var showsExtra: Bool {
+        revealExtra ? revealed : session.extraUnlocked
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 if let today = session.today {
-                    if mode != .extra {
-                        Section {
-                            ForEach(today.topics) { topic in row(topic) }
-                        } header: {
-                            Text("今日のトピック")
-                        } footer: {
-                            Text("毎朝5時に新しいトピックが配られます")
-                        }
+                    Section {
+                        ForEach(today.topics) { topic in row(topic, isNew: false) }
+                    } header: {
+                        Text("今日のトピック")
+                    } footer: {
+                        Text("毎朝5時に新しいトピックが配られます")
                     }
                     // +α は通常トピックを全部撮って、一度見たあとだけ一覧に出る
-                    if mode == .extra || session.extraUnlocked {
+                    if showsExtra {
                         Section {
-                            ForEach(today.extra) { topic in row(topic) }
-                        } header: {
-                            Text("+α トピック")
-                        } footer: {
-                            if mode == .extra {
-                                Text("今日のトピックをすべて撮ったあなたへ。見つけるのが難しい、とっておきのお題です。")
+                            ForEach(today.extra) { topic in
+                                row(topic, isNew: revealExtra)
+                                    .transition(.asymmetric(
+                                        insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.9)),
+                                        removal: .opacity
+                                    ))
                             }
+                        } header: {
+                            HStack(spacing: 6) {
+                                Text("+α トピック")
+                                Image(systemName: "sparkles")
+                                    .symbolEffect(.bounce, value: revealed)
+                            }
+                        } footer: {
+                            Text("今日のトピックをすべて撮ったあなたへ。見つけるのが難しい、とっておきのお題です。")
                         }
                     }
                 } else {
@@ -195,9 +210,16 @@ struct TopicsSheet: View {
                 }
             }
             .task {
-                if mode == .extra { await session.markExtraSeen() }
+                guard revealExtra else { return }
+                detent = .large
+                try? await Task.sleep(for: .milliseconds(650))
+                Haptics.success()
+                withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) {
+                    revealed = true
+                }
+                await session.markExtraSeen()
             }
-            .navigationTitle(mode == .extra ? "+α トピック" : "トピック")
+            .navigationTitle("トピック")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -205,10 +227,10 @@ struct TopicsSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
     }
 
-    private func row(_ topic: Topic) -> some View {
+    private func row(_ topic: Topic, isNew: Bool) -> some View {
         let done = session.me?.doneTopicIds.contains(topic.id) ?? false
         return Button {
             Haptics.tap()
@@ -230,6 +252,14 @@ struct TopicsSheet: View {
                         Text(topic.level.label)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
+                        if isNew {
+                            Text("NEW")
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(Color(.systemBackground))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(Color.primary, in: Capsule())
+                        }
                     }
                     Text(topic.title)
                         .font(.headline)
