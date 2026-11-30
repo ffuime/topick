@@ -1,7 +1,7 @@
 import SwiftUI
 import PhotosUI
 
-/// MARK: - Avatar picker
+// MARK: - Avatar picker
 
 struct CropSource: Identifiable {
     let id = UUID()
@@ -198,7 +198,7 @@ struct CropMask: Shape {
     }
 }
 
-/ MARK: - Onboarding
+// MARK: - Onboarding
 
 struct ProfileSetupView: View {
     @Environment(SessionStore.self) private var session

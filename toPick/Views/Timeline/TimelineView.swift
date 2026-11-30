@@ -213,7 +213,7 @@ enum SegmentLabel {
     }
 }
 
-// タイムライン最上部のカメラ (3Dモデルは後で差し替え予定のため 2D で描画)
+/// タイムライン最上部のカメラ (3Dモデルは後で差し替え予定のため 2D で描画)
 struct CameraHero: View {
     @Environment(SessionStore.self) private var session
     let action: () -> Void
