@@ -1,12 +1,12 @@
 {
-  "name": "toPick",
+  "name": "topick",
   "identifier": "com.ffuime.topick.source",
   "sourceURL": "https://raw.githubusercontent.com/ffuime/topick/main/source.json",
   "iconURL": "https://raw.githubusercontent.com/ffuime/topick/main/toPick/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
   "website": "https://github.com/ffuime/topick",
   "apps": [
     {
-      "name": "toPick",
+      "name": "topick",
       "bundleIdentifier": "com.ffuime.topick",
       "developerName": "ffuime",
       "subtitle": "毎日配られるお題を撮るSNS",

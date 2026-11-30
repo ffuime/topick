@@ -277,6 +277,16 @@ struct ProfileSetupView: View {
             .sheet(isPresented: $showRestore) {
                 EmailLinkView(initialLink: "", forceMode: .signIn)
             }
+            .toolbar {
+                // アカウント追加の途中なら、元のアカウントに戻れる
+                if session.canCancelAddingAccount {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("キャンセル", systemImage: "xmark") {
+                            session.cancelAddingAccount()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -514,6 +524,7 @@ struct SettingsView: View {
     @State private var showLink = false
     @State private var showRestore = false
     @State private var confirmSignOut = false
+    @State private var showAccounts = false
 
     var body: some View {
         NavigationStack {
@@ -535,9 +546,19 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        showAccounts = true
+                    } label: {
+                        Label("アカウントを切り替え・追加", systemImage: "person.2.crop.square.stack.fill")
+                    }
+                } footer: {
+                    Text("マイページタブの長押しでも開けます。ダブルタップで直前のアカウントに切り替わります。")
+                }
+
+                Section {
                     Button("別の端末のアカウントを引き継ぐ") { showRestore = true }
                 } footer: {
-                    Text("いまのアカウントからログアウトし、メールを連携済みのアカウントにログインします。")
+                    Text("いまのアカウント枠で、メールを連携済みのアカウントにログインし直します。")
                 }
 
                 Section {
@@ -556,6 +577,7 @@ struct SettingsView: View {
                     Button("閉じる", systemImage: "xmark") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showAccounts) { AccountSwitcherSheet() }
             .sheet(isPresented: $showLink) { EmailLinkView(initialLink: "", forceMode: .link) }
             .sheet(isPresented: $showRestore) { EmailLinkView(initialLink: "", forceMode: .signIn) }
             .confirmationDialog(

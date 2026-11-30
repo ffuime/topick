@@ -35,6 +35,10 @@ final class FeedStore {
     @ObservationIgnored private var generation = 0
     private let pageSize = 8
 
+    init(mode: FeedMode = .all) {
+        self.mode = mode
+    }
+
     func reload(session: SessionStore) async {
         generation += 1
         lastDocument = nil

@@ -2,64 +2,24 @@ import SwiftUI
 
 struct TimelineView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(AppRouter.self) private var router
-    @State private var feed = FeedStore()
+    @State private var mode: FeedMode = .all
     @State private var showTopics = false
     @State private var showNotifications = false
     @State private var showExtra = false
-    @State private var extraArmed = true
-    @State private var overscroll: CGFloat = 0
-
-    /// +αトピックを開くのに必要なオーバースクロール量
-    private let extraThreshold: CGFloat = 30
-    /// リングが満ち始める位置 (末端に着く手前から反応させる)
-    private let extraLead: CGFloat = 70
-
-    private var canOpenExtra: Bool { feed.reachedEnd && session.regularTopicsDone }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    CameraHero {
-                        router.openCamera()
-                    }
-
-                    LazyVStack(spacing: 18) {
-                        ForEach($feed.posts) { $post in
-                            PostCard(post: $post) {
-                                feed.remove(post.id)
-                            }
-                            .onAppear {
-                                if post.id == feed.posts.last?.id {
-                                    Task { await feed.loadMore(session: session) }
-                                }
-                            }
-                        }
-                    }
-
-                    footer
-                }
+            // 「すべて / 友だち」は横スワイプでも切り替えられる
+            TabView(selection: $mode) {
+                FeedPage(mode: .all) { showExtra = true }
+                    .tag(FeedMode.all)
+                FeedPage(mode: .friends) { showExtra = true }
+                    .tag(FeedMode.friends)
             }
-            .scrollIndicators(.hidden)
-            .refreshable { await feed.reload(session: session) }
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
-                return geo.contentOffset.y - max(maxOffset, 0)
-            } action: { _, value in
-                overscroll = value
-                guard canOpenExtra else { return }
-                if value >= extraThreshold, extraArmed {
-                    extraArmed = false
-                    Haptics.success()
-                    showExtra = true
-                } else if value < 4 {
-                    extraArmed = true
-                }
-            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    FeedModePicker(mode: $feed.mode)
+                    FeedModePicker(mode: $mode)
                 }
                 .sharedBackgroundVisibility(.hidden)
 
@@ -103,11 +63,74 @@ struct TimelineView: View {
                 NotificationsView()
             }
         }
+    }
+}
+
+/// 1つのフィード (すべて or 友だち)
+struct FeedPage: View {
+    @Environment(SessionStore.self) private var session
+    @Environment(AppRouter.self) private var router
+    let mode: FeedMode
+    let onOpenExtra: () -> Void
+
+    @State private var feed: FeedStore
+    @State private var extraArmed = true
+    @State private var overscroll: CGFloat = 0
+
+    /// +αトピックを開くのに必要なオーバースクロール量
+    private let extraThreshold: CGFloat = 30
+    /// リングが満ち始める位置 (末端に着く手前から反応させる)
+    private let extraLead: CGFloat = 70
+
+    init(mode: FeedMode, onOpenExtra: @escaping () -> Void) {
+        self.mode = mode
+        self.onOpenExtra = onOpenExtra
+        _feed = State(initialValue: FeedStore(mode: mode))
+    }
+
+    private var canOpenExtra: Bool { feed.reachedEnd && session.regularTopicsDone }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                CameraHero {
+                    router.openCamera()
+                }
+
+                LazyVStack(spacing: 18) {
+                    ForEach($feed.posts) { $post in
+                        PostCard(post: $post) {
+                            feed.remove(post.id)
+                        }
+                        .onAppear {
+                            if post.id == feed.posts.last?.id {
+                                Task { await feed.loadMore(session: session) }
+                            }
+                        }
+                    }
+                }
+
+                footer
+            }
+        }
+        .scrollIndicators(.hidden)
+        .refreshable { await feed.reload(session: session) }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
+            return geo.contentOffset.y - max(maxOffset, 0)
+        } action: { _, value in
+            overscroll = value
+            guard canOpenExtra else { return }
+            if value >= extraThreshold, extraArmed {
+                extraArmed = false
+                Haptics.success()
+                onOpenExtra()
+            } else if value < 4 {
+                extraArmed = true
+            }
+        }
         .task {
             if feed.posts.isEmpty { await feed.reload(session: session) }
-        }
-        .onChange(of: feed.mode) {
-            Task { await feed.reload(session: session) }
         }
         .onChange(of: session.feedVersion) {
             Task { await feed.reload(session: session) }
@@ -128,7 +151,7 @@ struct TimelineView: View {
         } else {
             VStack(spacing: 14) {
                 if feed.posts.isEmpty {
-                    Text(feed.mode == .friends ? "友だちの投稿はまだありません" : "まだ投稿がありません")
+                    Text(mode == .friends ? "友だちの投稿はまだありません" : "まだ投稿がありません")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 24)
@@ -172,21 +195,52 @@ struct OverscrollIndicator: View {
     }
 }
 
-/// 左上の「すべて / 友だち」セグメントコントロール
-struct FeedModePicker: View {
+/// 左上の「すべて / 友だち」セグメントコントロール (右のピルと同じ高さ)
+struct FeedModePicker: UIViewRepresentable {
     @Binding var mode: FeedMode
 
-    var body: some View {
-        Picker("表示", selection: $mode) {
-            ForEach(FeedMode.allCases) { m in
-                Image(uiImage: SegmentLabel.image(symbol: m.symbol, title: m.title))
-                    .accessibilityLabel(m.title)
-                    .tag(m)
+    static let height: CGFloat = 44
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let images: [UIImage] = FeedMode.allCases.map { m in
+            let img = SegmentLabel.image(symbol: m.symbol, title: m.title)
+            img.accessibilityLabel = m.title
+            return img
+        }
+        let control = UISegmentedControl(items: images)
+        control.selectedSegmentIndex = FeedMode.allCases.firstIndex(of: mode) ?? 0
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        return control
+    }
+
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        let index = FeedMode.allCases.firstIndex(of: mode) ?? 0
+        if control.selectedSegmentIndex != index {
+            control.selectedSegmentIndex = index
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {
+        CGSize(width: uiView.intrinsicContentSize.width + 24, height: Self.height)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: FeedModePicker
+        init(_ parent: FeedModePicker) { self.parent = parent }
+
+        @objc func changed(_ control: UISegmentedControl) {
+            let cases = FeedMode.allCases
+            guard cases.indices.contains(control.selectedSegmentIndex) else { return }
+            Haptics.tap()
+            withAnimation(.smooth) {
+                parent.mode = cases[control.selectedSegmentIndex]
             }
         }
-        .pickerStyle(.segmented)
-        .fixedSize()
-        .sensoryFeedback(.selection, trigger: mode)
     }
 }
 

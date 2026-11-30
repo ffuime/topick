@@ -76,7 +76,7 @@ struct DifficultyBadge: View {
 /// 投稿上に表示する「#トピック」タグ。右肩上がりに少し傾ける
 struct TopicTag: View {
     let title: String
-    var fontSize: CGFloat = 17
+    var fontSize: CGFloat = 22
 
     var body: some View {
         Text("#\(title)")
@@ -96,7 +96,7 @@ struct CaptionText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 28, weight: .bold))
+            .font(.system(size: 22, weight: .heavy))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .lineLimit(2)

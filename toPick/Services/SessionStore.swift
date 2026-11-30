@@ -82,8 +82,19 @@ final class SessionStore {
             phase = .notConfigured
             return
         }
-        authHandle = Auth.auth().addStateDidChangeListener { [weak self] _, user in
-            Task { @MainActor in self?.handleAuth(user) }
+        attachAuth()
+    }
+
+    /// いまのアカウント枠の Auth を監視する
+    private func attachAuth() {
+        let slot = AccountStore.shared.currentSlot
+        FirebaseContext.app = FirebaseContext.app(for: slot)
+        authHandle = FirebaseContext.auth.addStateDidChangeListener { [weak self] _, user in
+            Task { @MainActor in
+                // 切り替え前のアカウントからの遅れた通知は無視する
+                guard AccountStore.shared.currentSlot == slot else { return }
+                self?.handleAuth(user)
+            }
         }
     }
 
@@ -93,10 +104,12 @@ final class SessionStore {
             uid = nil
             me = nil
             phase = .loading
+            let slot = AccountStore.shared.currentSlot
             Task {
                 do {
-                    _ = try await Auth.auth().signInAnonymously()
+                    _ = try await FirebaseContext.auth.signInAnonymously()
                 } catch {
+                    guard AccountStore.shared.currentSlot == slot else { return }
                     self.phase = .failed(error.localizedDescription)
                 }
             }
@@ -115,6 +128,67 @@ final class SessionStore {
         listenTopics()
     }
 
+    // MARK: - Accounts
+
+    /// 別のアカウント枠に切り替える (ログイン状態は枠ごとに保持される)
+    func switchAccount(to slot: String) {
+        guard FirebaseBootstrap.isConfigured, slot != AccountStore.shared.currentSlot else { return }
+        if let authHandle { FirebaseContext.auth.removeStateDidChangeListener(authHandle) }
+        authHandle = nil
+        teardown()
+        uid = nil
+        me = nil
+        today = nil
+        topicsLoaded = false
+        phase = .loading
+        AccountStore.shared.setCurrent(slot)
+        attachAuth()
+        feedVersion += 1
+    }
+
+    /// 直前に使っていたアカウントへ
+    func switchToPrevious() {
+        let store = AccountStore.shared
+        guard let prev = store.previousSlot,
+              store.slots.contains(where: { $0.id == prev && $0.handle != nil }) else { return }
+        Haptics.success()
+        switchAccount(to: prev)
+    }
+
+    /// 新しいアカウントを追加 (匿名で始まり、プロフィール作成画面へ)
+    func addAccount() {
+        let slot = AccountStore.shared.createSlot()
+        switchAccount(to: slot)
+    }
+
+    /// 追加途中 (プロフィール未作成) で戻れるか
+    var canCancelAddingAccount: Bool {
+        let store = AccountStore.shared
+        return store.slots.contains { $0.id != store.currentSlot && $0.handle != nil }
+    }
+
+    func cancelAddingAccount() {
+        let store = AccountStore.shared
+        let slot = store.currentSlot
+        let fallback = store.slots.first { $0.id != slot && $0.handle != nil }?.id
+        guard let back = (store.previousSlot.flatMap { p in store.slots.contains { $0.id == p && $0.handle != nil } ? p : nil }) ?? fallback else { return }
+        let abandoned = FirebaseContext.auth.currentUser
+        switchAccount(to: back)
+        if let abandoned, abandoned.isAnonymous { abandoned.delete { _ in } }
+        if let app = FirebaseContext.app(for: slot) { try? Auth.auth(app: app).signOut() }
+        store.remove(slot)
+    }
+
+    /// 端末からアカウントを外す (ログアウト)
+    func removeAccount(_ slot: String) {
+        let store = AccountStore.shared
+        if slot == store.currentSlot {
+            signOut()
+            return
+        }
+        if let app = FirebaseContext.app(for: slot) { try? Auth.auth(app: app).signOut() }
+        store.remove(slot)
+    }
     private func teardown() {
         listeners.forEach { $0.remove() }
         listeners.removeAll()
@@ -146,6 +220,7 @@ final class SessionStore {
                     if snap.exists, let user = try? snap.data(as: AppUser.self) {
                         self.me = user
                         UserCache.shared.put(user)
+                        AccountStore.shared.update(AccountStore.shared.currentSlot, user: user, isAnonymous: self.isAnonymous)
                         self.phase = .ready
                     } else if !snap.exists {
                         self.me = nil
@@ -280,7 +355,7 @@ final class SessionStore {
         settings.url = URL(string: "https://\(projectID).firebaseapp.com/finishSignIn")
         settings.handleCodeInApp = true
         settings.setIOSBundleID(Bundle.main.bundleIdentifier ?? "com.ffuime.topick")
-        try await Auth.auth().sendSignInLink(toEmail: email, actionCodeSettings: settings)
+        try await FirebaseContext.auth.sendSignInLink(toEmail: email, actionCodeSettings: settings)
         UserDefaults.standard.set(email, forKey: "pendingEmail")
     }
 
@@ -288,18 +363,18 @@ final class SessionStore {
 
     func isEmailLink(_ link: String) -> Bool {
         guard FirebaseBootstrap.isConfigured else { return false }
-        return Auth.auth().isSignIn(withEmailLink: link.trimmingCharacters(in: .whitespacesAndNewlines))
+        return FirebaseContext.auth.isSignIn(withEmailLink: link.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func completeEmailLink(_ rawLink: String, email rawEmail: String, mode: EmailLinkMode) async throws {
         let link = rawLink.trimmingCharacters(in: .whitespacesAndNewlines)
         let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !email.isEmpty else { throw AppError.missingEmail }
-        guard Auth.auth().isSignIn(withEmailLink: link) else { throw AppError.invalidLink }
+        guard FirebaseContext.auth.isSignIn(withEmailLink: link) else { throw AppError.invalidLink }
 
         switch mode {
         case .link:
-            guard let user = Auth.auth().currentUser else { throw AppError.notSignedIn }
+            guard let user = FirebaseContext.auth.currentUser else { throw AppError.notSignedIn }
             let credential = EmailAuthProvider.credential(withEmail: email, link: link)
             do {
                 let result = try await user.link(with: credential)
@@ -309,7 +384,7 @@ final class SessionStore {
                 throw AppError.emailInUse
             }
         case .signIn:
-            let result = try await Auth.auth().signIn(withEmail: email, link: link)
+            let result = try await FirebaseContext.auth.signIn(withEmail: email, link: link)
             accountEmail = result.user.email
             isAnonymous = result.user.isAnonymous
         }
@@ -322,8 +397,18 @@ final class SessionStore {
         if isEmailLink(s) { pendingEmailLink = s }
     }
 
+    /// ログアウト。ほかにアカウントがあればそちらに切り替えてから外す
     func signOut() {
-        try? Auth.auth().signOut()
+        let store = AccountStore.shared
+        let slot = store.currentSlot
+        if let other = store.slots.first(where: { $0.id != slot && $0.handle != nil }) {
+            switchAccount(to: other.id)
+            if let app = FirebaseContext.app(for: slot) { try? Auth.auth(app: app).signOut() }
+            store.remove(slot)
+        } else {
+            try? FirebaseContext.auth.signOut()
+            store.update(slot, user: nil, isAnonymous: true)
+        }
     }
 }
 

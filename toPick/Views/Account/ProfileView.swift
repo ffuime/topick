@@ -30,16 +30,19 @@ struct ProfileView: View {
     private var isMe: Bool { uid == session.uid }
     private var user: AppUser? { isMe ? session.me : users.users[uid] }
 
+    @Namespace private var avatarNS
+    @State private var showAvatar = false
+
     var body: some View {
         ScrollView {
             VStack(spacing: 22) {
-                header
-                if isMe { todayProgress }
+                hero
                 grid
             }
             .padding(.bottom, 40)
         }
-        .navigationTitle(user.map { "@\($0.handle)" } ?? "")
+        .scrollIndicators(.hidden)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if isMe {
@@ -76,6 +79,10 @@ struct ProfileView: View {
         .sheet(isPresented: $showEdit) { EditProfileView() }
         .sheet(isPresented: $showFriends) { FriendsView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .fullScreenCover(isPresented: $showAvatar) {
+            AvatarFullscreen(user: user)
+                .navigationTransition(.zoom(sourceID: "avatar-\(uid)", in: avatarNS))
+        }
         .confirmationDialog("友だちを解除しますか？", isPresented: $confirmUnfriend, titleVisibility: .visible) {
             Button("解除", role: .destructive) {
                 guard let me = session.uid else { return }
@@ -87,43 +94,63 @@ struct ProfileView: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - Hero (アイコンをぼかした背景の上部エリア)
 
-    private var header: some View {
-        VStack(spacing: 14) {
-            AvatarView(user: user, size: 104)
-                .padding(4)
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
-                .padding(.top, 12)
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
+                Button {
+                    if user?.avatar != nil {
+                        Haptics.tap()
+                        showAvatar = true
+                    }
+                } label: {
+                    AvatarView(user: user, size: 96)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                }
+                .buttonStyle(.plain)
+                .matchedTransitionSource(id: "avatar-\(uid)", in: avatarNS)
+                .accessibilityLabel("アイコンを拡大")
 
-            VStack(spacing: 3) {
-                Text(user?.displayName ?? " ")
-                    .font(.title2.weight(.bold))
-                Text("@\(user?.handle ?? "")")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if let bio = user?.bio, !bio.isEmpty {
-                    Text(bio)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(user?.displayName ?? " ")
+                            .font(.title.weight(.heavy))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        StreakLabel(count: currentStreak)
+                    }
+                    Text("@\(user?.handle ?? "")")
                         .font(.subheadline)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 6)
-                        .padding(.horizontal, 32)
+                        .foregroundStyle(.secondary)
+                    if let bio = user?.bio, !bio.isEmpty {
+                        Text(bio)
+                            .font(.subheadline)
+                            .padding(.top, 4)
+                    }
+                }
+
+                HStack(alignment: .center, spacing: 12) {
+                    HStack(spacing: 14) {
+                        statText("投稿", user?.postCount ?? 0)
+                        statText("友だち", user?.friends.count ?? 0)
+                    }
+                    Spacer(minLength: 8)
+                    actionButtons
                 }
             }
+            .environment(\.colorScheme, .dark)
 
-            HStack(spacing: 0) {
-                stat(value: "\(user?.postCount ?? 0)", label: "投稿")
-                Divider().frame(height: 30)
-                stat(value: "\(user?.friends.count ?? 0)", label: "友だち")
-                Divider().frame(height: 30)
-                stat(value: "\(currentStreak)", label: "連続日数", symbol: currentStreak > 0 ? "flame.fill" : nil)
-            }
-            .padding(.vertical, 12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 22))
-            .padding(.horizontal, 20)
-
-            actionButtons
-                .padding(.horizontal, 20)
+            if isMe { todayProgress }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, minHeight: 360, alignment: .bottomLeading)
+        .background(alignment: .top) {
+            ProfileBackdrop(user: user)
+                .padding(.top, -320)
+                .allowsHitTesting(false)
         }
     }
 
@@ -134,88 +161,80 @@ struct ProfileView: View {
         return 0
     }
 
-    private func stat(value: String, label: String, symbol: String? = nil) -> some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 3) {
-                if let symbol {
-                    Image(systemName: symbol).foregroundStyle(.orange)
-                }
-                Text(value)
-            }
-            .font(.title3.weight(.bold))
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func statText(_ label: String, _ value: Int) -> some View {
+        HStack(spacing: 5) {
+            Text(label).foregroundStyle(.secondary)
+            Text("\(value)").fontWeight(.bold).monospacedDigit()
         }
-        .frame(maxWidth: .infinity)
+        .font(.subheadline)
+    }
+
+    private var shareText: String {
+        "topick で @\(user?.handle ?? "") を見つけてね！"
     }
 
     @ViewBuilder
     private var actionButtons: some View {
         if isMe {
-            Button {
-                showEdit = true
-            } label: {
-                Text("プロフィールを編集")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+            HStack(spacing: 8) {
+                Button {
+                    showEdit = true
+                } label: {
+                    Label("編集", systemImage: "pencil")
+                }
+                .buttonStyle(.glass)
+                ShareLink(item: shareText) {
+                    Label("共有", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.glass)
             }
-            .buttonStyle(.glass)
+            .font(.subheadline.weight(.semibold))
         } else if let me = session.uid {
             let isFriend = session.friends.contains(uid)
             let sent = session.outgoingRequests.contains { $0.to == uid }
             let received = session.incomingRequests.first { $0.from == uid }
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if isFriend {
                     Button {
                         confirmUnfriend = true
                     } label: {
                         Label("友だち", systemImage: "person.fill.checkmark")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
                     }
                     .buttonStyle(.glass)
                     NavigationLink(value: ChatRoute(otherId: uid)) {
-                        Label("メッセージ", systemImage: "paperplane.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                        Image(systemName: "paperplane.fill")
                     }
-                    .buttonStyle(.primaryFill)
+                    .buttonStyle(.glass)
+                    .accessibilityLabel("メッセージ")
                 } else if let received {
                     Button {
                         Task { try? await FriendService.accept(received, me: me) }
                     } label: {
-                        Label("申請を承認", systemImage: "person.fill.badge.plus")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                        Label("承認", systemImage: "person.fill.badge.plus")
                     }
-                    .buttonStyle(.primaryFill)
+                    .buttonStyle(.glass)
                 } else if sent {
                     Button {
                         Task { await FriendService.cancelRequest(from: me, to: uid) }
                     } label: {
-                        Label("申請済み (取り消す)", systemImage: "clock")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                        Label("申請済み", systemImage: "clock")
                     }
                     .buttonStyle(.glass)
                 } else {
                     Button {
                         Task { try? await FriendService.sendRequest(from: me, to: uid) }
                     } label: {
-                        Label("友だち申請", systemImage: "person.badge.plus")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                        Label("申請", systemImage: "person.badge.plus")
                     }
-                    .buttonStyle(.primaryFill)
+                    .buttonStyle(.glass)
                 }
+                ShareLink(item: shareText) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .buttonStyle(.glass)
+                .accessibilityLabel("共有")
             }
+            .font(.subheadline.weight(.semibold))
         }
     }
 
@@ -265,7 +284,6 @@ struct ProfileView: View {
         }
         .padding(16)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .padding(.horizontal, 20)
     }
 
     private func progressMessage(done: Int, total: Int) -> String {
@@ -337,5 +355,118 @@ struct ProfileView: View {
         } catch {
             reachedEnd = true
         }
+    }
+}
+
+/// 名前の横に付く連続日数ラベル
+struct StreakLabel: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "flame.fill")
+            Text("\(count)")
+                .monospacedDigit()
+        }
+        .font(.subheadline.weight(.bold))
+        .foregroundStyle(count > 0 ? Color.orange : Color.secondary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background((count > 0 ? Color.orange : Color.secondary).opacity(0.2), in: Capsule())
+        .accessibilityLabel("連続 \(count) 日")
+    }
+}
+
+/// マイページ上部の背景: アイコンを暗くぼかし、下に向かって背景色へ溶かす
+struct ProfileBackdrop: View {
+    let user: AppUser?
+
+    var body: some View {
+        ZStack {
+            if let id = user?.id,
+               let img = ImageCache.shared.image(for: "avatar-\(id)-\(user?.avatar?.count ?? 0)", data: user?.avatar) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: 46, opaque: true)
+                    .overlay(Color.black.opacity(0.45))
+            } else {
+                LinearGradient(colors: [Color(white: 0.28), Color(white: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
+        .clipped()
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.6),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+}
+
+/// アイコンの全画面表示
+struct AvatarFullscreen: View {
+    let user: AppUser?
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let data = user?.avatar, let img = UIImage(data: data) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(Circle())
+                    .padding(16)
+                    .scaleEffect(scale)
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                scale = min(max(lastScale * value.magnification, 1), 4)
+                            }
+                            .onEnded { _ in
+                                lastScale = scale
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.smooth) {
+                            scale = scale > 1.01 ? 1 : 2
+                            lastScale = scale
+                        }
+                    }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .padding(16)
+            .accessibilityLabel("閉じる")
+        }
+        .overlay(alignment: .bottom) {
+            if let user {
+                VStack(spacing: 2) {
+                    Text(user.displayName).font(.headline)
+                    Text("@\(user.handle)").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.white)
+                .padding(.bottom, 40)
+            }
+        }
+        .environment(\.colorScheme, .dark)
     }
 }

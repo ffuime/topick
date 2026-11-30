@@ -317,7 +317,7 @@ struct CameraScreen: View {
             Group {
                 if editingCaption {
                     TextField("キャプションを追加", text: $caption, axis: .vertical)
-                        .font(.system(size: 28, weight: .bold))
+                        .font(.system(size: 22, weight: .heavy))
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .lineLimit(1...3)
@@ -425,24 +425,13 @@ struct CameraScreen: View {
             .scrollIndicators(.hidden)
 
             if selectedTopic != nil {
-                Button {
-                    Haptics.tap()
-                    withAnimation(.snappy) { showTag.toggle() }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: showTag ? "checkmark.circle.fill" : "circle")
-                            .contentTransition(.symbolEffect(.replace))
-                        Text("写真に #タグ を表示")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(showTag ? 1 : 0.55))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(showTag ? 0.16 : 0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(showTag ? 0 : 0.2), lineWidth: 1))
+                Toggle(isOn: $showTag.animation(.snappy)) {
+                    Label("写真に #タグ を表示", systemImage: "number")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(showTag ? .isSelected : [])
+                .tint(.green)
+                .padding(.horizontal, 22)
             }
 
             Button {

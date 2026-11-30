@@ -24,10 +24,31 @@ struct MainTabView: View {
     @State private var selection: AppTab = .timeline
     @State private var router = AppRouter()
     @State private var showEmailLinkSheet = false
+    @State private var showAccounts = false
+    @State private var lastAccountTap: Date?
+
+    /// マイページタブのダブルタップ (選択中にもう一度タップ) を検出するための Binding
+    private var tabSelection: Binding<AppTab> {
+        Binding(
+            get: { selection },
+            set: { new in
+                if new == .account {
+                    let now = Date()
+                    if selection == .account, let last = lastAccountTap, now.timeIntervalSince(last) < 0.4 {
+                        lastAccountTap = nil
+                        session.switchToPrevious()
+                        return
+                    }
+                    lastAccountTap = now
+                }
+                selection = new
+            }
+        )
+    }
 
     var body: some View {
         @Bindable var router = router
-        TabView(selection: $selection) {
+        TabView(selection: tabSelection) {
             Tab(value: AppTab.timeline) {
                 TimelineView()
             } label: {
@@ -76,6 +97,13 @@ struct MainTabView: View {
         .fullScreenCover(item: $router.cameraRequest) { request in
             CameraScreen(initialTopic: request.topic)
                 .presentationBackground(.clear)
+        }
+        .background {
+            TabBarLongPress(title: "マイページ") { showAccounts = true }
+                .frame(width: 0, height: 0)
+        }
+        .sheet(isPresented: $showAccounts) {
+            AccountSwitcherSheet()
         }
         .sheet(isPresented: $showEmailLinkSheet) {
             EmailLinkView(initialLink: session.pendingEmailLink ?? "")

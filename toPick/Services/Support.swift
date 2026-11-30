@@ -3,7 +3,7 @@ import UIKit
 import FirebaseFirestore
 
 enum FS {
-    static var db: Firestore { Firestore.firestore() }
+    static var db: Firestore { FirebaseContext.db }
     static var users: CollectionReference { db.collection("users") }
     static var posts: CollectionReference { db.collection("posts") }
     static var conversations: CollectionReference { db.collection("conversations") }
@@ -49,7 +49,7 @@ enum ImageCodec {
     }
 
     static func avatar(_ image: UIImage) throws -> Data {
-        try jpeg(squareCrop(image), maxSide: 320, maxBytes: 80_000)
+        try jpeg(squareCrop(image), maxSide: 512, maxBytes: 120_000)
     }
 
     static func jpeg(_ image: UIImage, maxSide: CGFloat, maxBytes: Int) throws -> Data {
