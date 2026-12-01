@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   build:
+    # Xcode 26 が入った macOS ランナー
     runs-on: macos-26
     timeout-minutes: 60
     steps:
