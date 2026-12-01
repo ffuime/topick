@@ -20,9 +20,12 @@ struct PostCard: View {
     @State private var zoomAnchor: UnitPoint = .center
     @State private var burst: String?
     @State private var burstToken = 0
+    /// 拡大した時に読み込む原寸画像
+    @State private var fullImage: UIImage?
+    @State private var loadingFull = false
 
     private var image: UIImage? {
-        ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.image)
+        fullImage ?? ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.displayData)
     }
 
     private var myReaction: String? {
@@ -42,6 +45,8 @@ struct PostCard: View {
 
     var body: some View {
         PhotoFrame(image: image)
+            // ピンチで拡大 (写真の枠の中だけで拡大する)
+            .scaleEffect(zoom, anchor: zoomAnchor)
             .overlay {
                 LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
                     .opacity(hidden ? 0 : 1)
@@ -108,19 +113,20 @@ struct PostCard: View {
                     withAnimation(.smooth(duration: 0.28)) { overlayHidden = false }
                 }
             }
-            // ピンチで拡大。指を離すと元に戻る
-            .scaleEffect(zoom, anchor: zoomAnchor)
+            // 指を離すと元に戻る
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { value in
-                        if !zooming { zoomAnchor = value.startAnchor }
+                        if !zooming {
+                            zoomAnchor = value.startAnchor
+                            loadFullImage()
+                        }
                         zoom = min(max(value.magnification, 1), 4)
                     }
                     .onEnded { _ in
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) { zoom = 1 }
                     }
             )
-            .zIndex(zooming ? 10 : 0)
             .padding(.horizontal, 10)
             .sheet(isPresented: $showComments) {
                 CommentsSheet(post: $post)
@@ -257,9 +263,22 @@ struct PostCard: View {
             : "この投稿を通報しました。内容を確認します。"
     }
 
-    private func saveToPhotos() {
-        guard let image = UIImage(data: post.image) else { return }
+    private func loadFullImage() {
+        guard fullImage == nil, !loadingFull else { return }
+        loadingFull = true
         Task {
+            if let img = await PostService.fullImage(of: post) { fullImage = img }
+            loadingFull = false
+        }
+    }
+
+    private func saveToPhotos() {
+        Task {
+            let full = await PostService.fullImage(of: post)
+            guard let image = full ?? image else {
+                infoMessage = "保存できませんでした"
+                return
+            }
             do {
                 try await PhotoSaver.save(image)
                 Haptics.success()

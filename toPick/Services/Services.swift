@@ -20,11 +20,13 @@ enum PostService {
     ) async throws -> Int {
         let uid = me.uid
         let jpeg = try ImageCodec.postJPEG(image)
+        let preview = try ImageCodec.preview(image)
         let today = DayClock.topicDate()
         let post = Post(
             id: nil,
             authorId: uid,
-            image: jpeg,
+            image: nil,
+            thumb: preview,
             topicId: topic?.id,
             topicTitle: topic?.title,
             topicDifficulty: topic?.difficulty,
@@ -41,6 +43,13 @@ enum PostService {
         let ref = FS.posts.document()
         let batch = FS.db.batch()
         try batch.setData(from: post, forDocument: ref)
+        // 原寸は別ドキュメントに置き、拡大・保存の時だけ読み込む
+        batch.setData([
+            "authorId": uid,
+            "image": jpeg,
+            "date": today,
+            "createdAt": Timestamp(date: .now),
+        ], forDocument: FS.db.collection("postImages").document(ref.documentID))
 
         // 連続投稿日数・達成トピック
         var streak = me.streak
@@ -83,6 +92,17 @@ enum PostService {
         return coins
     }
 
+    /// 原寸画像を読み込む (古い投稿は原寸が削除済みのことがある)
+    static func fullImage(of post: Post) async -> UIImage? {
+        guard let id = post.id else { return nil }
+        let key = "full-\(id)"
+        if let hit = ImageCache.shared.image(for: key, data: nil) { return hit }
+        if let data = post.image { return ImageCache.shared.image(for: key, data: data) }
+        guard let snap = try? await FS.db.collection("postImages").document(id).getDocument(),
+              let data = snap.data()?["image"] as? Data else { return nil }
+        return ImageCache.shared.image(for: key, data: data)
+    }
+
     static func setVisibility(postId: String, _ visibility: PostVisibility) async throws {
         try await FS.posts.document(postId).updateData(["visibility": visibility.rawValue])
     }
@@ -108,6 +128,7 @@ enum PostService {
     static func delete(postId: String, authorId: String) async throws {
         let batch = FS.db.batch()
         batch.deleteDocument(FS.posts.document(postId))
+        batch.deleteDocument(FS.db.collection("postImages").document(postId))
         batch.updateData(["postCount": FieldValue.increment(Int64(-1))], forDocument: FS.users.document(authorId))
         try await batch.commit()
     }
@@ -247,7 +268,7 @@ enum ChatService {
         let msgRef = convRef.collection("messages").document()
 
         var thumb: Data?
-        if let post, let img = UIImage(data: post.image) {
+        if let post, let data = post.displayData, let img = UIImage(data: data) {
             thumb = try? ImageCodec.thumbnail(img)
         }
         let message = ChatMessage(

@@ -6,10 +6,13 @@
 
 import { readFileSync } from "node:fs";
 import { initializeApp, cert } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import sharp from "sharp";
 
 const DAYS_AHEAD = Number(process.env.DAYS_AHEAD ?? 7);
 const FORCE = process.env.FORCE === "true";
+// 原寸画像を残す日数 (それより古い投稿は一覧用の縮小画像だけ残す)
+const KEEP_FULL_DAYS = Number(process.env.KEEP_FULL_DAYS ?? 30);
 
 // 失敗理由を GitHub Actions の注釈 (Summary 画面に表示される) として出す
 function fail(message) {
@@ -154,9 +157,63 @@ async function migratePosts() {
   if (n) console.log(`migrated ${n} posts`);
 }
 
+// 一覧用の縮小画像 (1080px, 150KB 以下)
+async function makePreview(buffer) {
+  for (const side of [1080, 900, 720, 560]) {
+    for (let q = 80; q >= 40; q -= 8) {
+      const out = await sharp(buffer).rotate().resize(side, side, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: q, mozjpeg: true }).toBuffer();
+      if (out.length <= 150_000) return out;
+    }
+  }
+  throw new Error("preview too large");
+}
+
+// 原寸画像が投稿ドキュメントに入っている古い投稿を、縮小画像 + postImages に分ける
+async function splitImages() {
+  let n = 0;
+  for (;;) {
+    // image フィールドを持つ投稿だけが並ぶ
+    const snap = await db.collection("posts").orderBy("image").limit(20).get();
+    if (snap.empty) break;
+    for (const doc of snap.docs) {
+      const data = doc.data();
+      const buffer = Buffer.from(data.image);
+      const preview = await makePreview(buffer);
+      const batch = db.batch();
+      batch.set(db.collection("postImages").doc(doc.id), {
+        authorId: data.authorId,
+        image: buffer,
+        date: data.date,
+        createdAt: data.createdAt,
+      });
+      batch.update(doc.ref, { thumb: preview, image: FieldValue.delete() });
+      await batch.commit();
+      n++;
+    }
+  }
+  if (n) console.log(`split images of ${n} posts`);
+}
+
+// 古い投稿の原寸画像を消す
+async function trimFullImages() {
+  const cutoff = topicDate(-KEEP_FULL_DAYS);
+  let n = 0;
+  for (;;) {
+    const snap = await db.collection("postImages").where("date", "<", cutoff).select().limit(300).get();
+    if (snap.empty) break;
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    n += snap.size;
+  }
+  if (n) console.log(`deleted ${n} full images older than ${cutoff}`);
+}
+
 try {
   await ensureChallenges();
   await migratePosts();
+  await splitImages();
+  await trimFullImages();
   for (let d = 0; d <= DAYS_AHEAD; d++) {
     const date = topicDate(d);
     const ref = db.collection("topics").doc(date);

@@ -95,7 +95,10 @@ struct DailyTopics: Codable, Hashable {
 struct Post: Codable, Identifiable, Hashable {
     @DocumentID var id: String?
     var authorId: String
-    var image: Data
+    /// 古い形式の投稿だけが持つ原寸画像 (移行後は postImages/{id} に移る)
+    var image: Data?
+    /// 一覧表示用の縮小画像
+    var thumb: Data?
     var topicId: String?
     var topicTitle: String?
     var topicDifficulty: Int?
@@ -112,6 +115,9 @@ struct Post: Codable, Identifiable, Hashable {
     var allowedIds: [String]?
 
     var postVisibility: PostVisibility { PostVisibility(rawValue: visibility ?? "public") ?? .public }
+
+    /// 一覧に出す画像データ
+    var displayData: Data? { thumb ?? image }
 }
 
 struct PostComment: Codable, Identifiable, Hashable {

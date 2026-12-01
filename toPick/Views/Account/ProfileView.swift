@@ -26,6 +26,7 @@ struct ProfileView: View {
     @State private var showFriends = false
     @State private var showSettings = false
     @State private var confirmUnfriend = false
+    @State private var showOthersFriends = false
 
     private var isMe: Bool { uid == session.uid }
     private var user: AppUser? { isMe ? session.me : users.users[uid] }
@@ -70,8 +71,9 @@ struct ProfileView: View {
             if isMe {
                 // 所持コインは左上に
                 ToolbarItem(placement: .topBarLeading) {
-                    CoinLabel(count: user?.coins ?? 0)
-                        .padding(.horizontal, 6)
+                    CoinLabel(count: user?.coins ?? 0, plain: true)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
@@ -110,6 +112,9 @@ struct ProfileView: View {
         .sheet(isPresented: $showFriends) { FriendsView() }
         .sheet(isPresented: $showFriendList) { FriendsView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .navigationDestination(isPresented: $showOthersFriends) {
+            UserFriendsList(ids: user?.friends ?? [], name: user?.displayName ?? "")
+        }
         .fullScreenCover(isPresented: $showAvatar) {
             AvatarFullscreen(user: user)
                 .navigationTransition(.zoom(sourceID: "avatar-\(uid)", in: avatarNS))
@@ -203,17 +208,17 @@ struct ProfileView: View {
     private var stats: some View {
         HStack(spacing: 14) {
             statText("投稿", user?.postCount ?? 0)
-            if isMe {
+            if lockedForMe {
+                statText("友だち", user?.friends.count ?? 0)
+            } else {
                 Button {
-                    showFriendList = true
+                    if isMe { showFriendList = true } else { showOthersFriends = true }
                 } label: {
                     statText("友だち", user?.friends.count ?? 0)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("友だちの一覧を開く")
-            } else {
-                statText("友だち", user?.friends.count ?? 0)
             }
         }
         .fixedSize()
@@ -406,7 +411,7 @@ struct ProfileView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                 ForEach(posts) { post in
                     NavigationLink(value: PostRoute(id: post.id ?? "")) {
-                        PhotoFrame(image: ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.image))
+                        PhotoFrame(image: ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.displayData))
                             .overlay(alignment: .bottomLeading) {
                                 if let t = post.topicTitle {
                                     Text("#\(t)")
@@ -581,19 +586,58 @@ struct AvatarFullscreen: View {
 /// 所持コインのラベル
 struct CoinLabel: View {
     let count: Int
+    /// ナビゲーションバー用 (背景なし)
+    var plain = false
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             Image(systemName: "dollarsign.circle.fill")
-                .foregroundStyle(.yellow, .orange)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .orange)
             Text("\(count)")
                 .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text("枚")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
         }
         .font(.subheadline.weight(.bold))
-        .foregroundStyle(.yellow)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Color.yellow.opacity(0.2), in: Capsule())
+        .padding(.horizontal, plain ? 0 : 8)
+        .padding(.vertical, plain ? 0 : 3)
+        .background(plain ? Color.clear : Color.yellow.opacity(0.2), in: Capsule())
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("コイン \(count) 枚")
+    }
+}
+
+/// 他の人の友だち一覧
+struct UserFriendsList: View {
+    let ids: [String]
+    let name: String
+    @Environment(UserCache.self) private var users
+
+    var body: some View {
+        List {
+            if ids.isEmpty {
+                Text("まだ友だちがいません").foregroundStyle(.secondary)
+            }
+            ForEach(ids, id: \.self) { id in
+                NavigationLink(value: UserRoute(id: id)) {
+                    HStack(spacing: 12) {
+                        UserAvatar(id: id, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            UserName(id: id).font(.body.weight(.semibold))
+                            UserName(id: id, handle: true).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(name.isEmpty ? "友だち" : "\(name) の友だち")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { for id in ids { await users.load(id, force: true) } }
+        .task { await users.load(ids) }
     }
 }

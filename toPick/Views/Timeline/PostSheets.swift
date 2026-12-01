@@ -133,7 +133,7 @@ struct SendPostSheet: View {
             ScrollView {
                 VStack(spacing: 20) {
                     HStack(spacing: 12) {
-                        PhotoFrame(image: ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.image))
+                        PhotoFrame(image: ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.displayData))
                             .frame(width: 60)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {

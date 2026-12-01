@@ -5,6 +5,12 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
+    // 公開投稿・自分の投稿・閲覧を許された投稿 (投稿時点の友だち) だけ読める
+    function canReadPost(post) {
+      return post.get('visibility', 'public') == 'public'
+        || post.authorId == me()
+        || me() in post.get('allowedIds', []);
+    }
     function onlyChanges(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
@@ -66,18 +72,24 @@ service cloud.firestore {
     }
 
     // ---- 投稿 ----
+    // 投稿の原寸画像 (投稿を読める人だけ読める)
+    match /postImages/{postId} {
+      allow read: if signedIn() && canReadPost(get(/databases/$(database)/documents/posts/$(postId)).data);
+      allow create: if signedIn() && request.resource.data.authorId == me()
+        && request.resource.data.image is bytes
+        && request.resource.data.image.size() < 1000000;
+      allow delete: if signedIn() && resource.data.authorId == me();
+    }
+
     match /posts/{postId} {
       // 公開投稿・自分の投稿・閲覧を許された投稿 (投稿時点の友だち) だけ読める
-      allow read: if signedIn() && (
-        resource.data.get('visibility', 'public') == 'public'
-        || resource.data.authorId == me()
-        || me() in resource.data.get('allowedIds', [])
-      );
+      allow read: if signedIn() && canReadPost(resource.data);
       allow create: if signedIn() && request.resource.data.authorId == me()
         && request.resource.data.visibility in ['public', 'friends']
         && me() in request.resource.data.allowedIds
-        && request.resource.data.image is bytes
-        && request.resource.data.image.size() < 1000000
+        && request.resource.data.thumb is bytes
+        && request.resource.data.thumb.size() < 300000
+        && !('image' in request.resource.data)
         && request.resource.data.reactions.size() == 0
         && request.resource.data.commentCount == 0;
       allow delete: if signedIn() && resource.data.authorId == me();

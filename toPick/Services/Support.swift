@@ -62,6 +62,11 @@ enum ImageCodec {
         try jpeg(image, maxSide: 1440, maxBytes: 650_000)
     }
 
+    /// タイムラインなど一覧表示用 (転送量を抑える)
+    static func preview(_ image: UIImage) throws -> Data {
+        try jpeg(image, maxSide: 1080, maxBytes: 150_000)
+    }
+
     static func thumbnail(_ image: UIImage) throws -> Data {
         try jpeg(image, maxSide: 360, maxBytes: 60_000)
     }
