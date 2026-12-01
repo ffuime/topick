@@ -4,27 +4,32 @@ struct TimelineView: View {
     @Environment(SessionStore.self) private var session
     /// 最後に開いていた「すべて / 友だち」を保存
     @AppStorage("feedMode") private var mode: FeedMode = .all
+    @State private var allFeed = FeedStore(mode: .all)
+    @State private var friendsFeed = FeedStore(mode: .friends)
     @State private var showTopics = false
     @State private var showNotifications = false
     @State private var showExtra = false
+    /// 横スワイプ中の移動量
+    @State private var swipeX: CGFloat = 0
 
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                // 「すべて / 友だち」は横スワイプでも切り替えられる
-                TabView(selection: $mode) {
+                let width = geo.size.width
+                ZStack {
+                    // 2つのフィードを横に並べておき、スクロール位置はそれぞれ保つ
                     ForEach(FeedMode.allCases) { m in
                         FeedPage(
                             mode: m,
+                            feed: m == .all ? allFeed : friendsFeed,
                             isActive: mode == m,
-                            insets: geo.safeAreaInsets,
                             onOpenExtra: { showExtra = true }
                         )
-                        .tag(m)
+                        .offset(x: pageOffset(m, width: width))
+                        .allowsHitTesting(mode == m)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .ignoresSafeArea()
+                .simultaneousGesture(horizontalSwipe(width: width))
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -90,6 +95,35 @@ struct TimelineView: View {
             }
         }
     }
+
+    private func index(_ m: FeedMode) -> Int { FeedMode.allCases.firstIndex(of: m) ?? 0 }
+
+    private func pageOffset(_ m: FeedMode, width: CGFloat) -> CGFloat {
+        CGFloat(index(m) - index(mode)) * width + swipeX
+    }
+
+    /// 「すべて / 友だち」を横スワイプで切り替える
+    private func horizontalSwipe(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                let dx = value.translation.width
+                guard swipeX != 0 || abs(dx) > abs(value.translation.height) * 1.6 else { return }
+                let atEdge = (mode == .all && dx > 0) || (mode == .friends && dx < 0)
+                swipeX = atEdge ? dx * 0.25 : dx
+            }
+            .onEnded { value in
+                guard swipeX != 0 else { return }
+                let dx = value.predictedEndTranslation.width
+                var next = mode
+                if dx < -width * 0.35, mode == .all { next = .friends }
+                if dx > width * 0.35, mode == .friends { next = .all }
+                if next != mode { Haptics.tap() }
+                withAnimation(.smooth(duration: 0.3)) {
+                    mode = next
+                    swipeX = 0
+                }
+            }
+    }
 }
 
 /// 1つのフィード (すべて or 友だち)
@@ -97,26 +131,16 @@ struct FeedPage: View {
     @Environment(SessionStore.self) private var session
     @Environment(AppRouter.self) private var router
     let mode: FeedMode
+    @Bindable var feed: FeedStore
     let isActive: Bool
-    /// ナビゲーションバー・タブバーの分。スクロール内容はバーの下まで広げつつ、この分だけ余白を取る
-    let insets: EdgeInsets
     let onOpenExtra: () -> Void
 
-    @State private var feed: FeedStore
     @State private var overscroll: CGFloat = 0
     @State private var offset: CGFloat = 0
     @State private var refreshing = false
 
     /// 指を離した時にこれ以上引っぱっていれば +αトピックを開く
     private let extraThreshold: CGFloat = 40
-
-    init(mode: FeedMode, isActive: Bool, insets: EdgeInsets, onOpenExtra: @escaping () -> Void) {
-        self.mode = mode
-        self.isActive = isActive
-        self.insets = insets
-        self.onOpenExtra = onOpenExtra
-        _feed = State(initialValue: FeedStore(mode: mode))
-    }
 
     private var canOpenExtra: Bool { feed.reachedEnd && session.regularTopicsDone }
 
@@ -150,10 +174,8 @@ struct FeedPage: View {
                 .padding(.top, 8)
             }
             .scrollIndicators(.hidden)
-            .contentMargins(.top, insets.top, for: .scrollContent)
-            .contentMargins(.bottom, insets.bottom, for: .scrollContent)
+            // バーの下も透けて投稿が見えるよう、端のぼかし効果を消す
             .scrollEdgeEffectHidden(true, for: [.top, .bottom])
-            .ignoresSafeArea()
             .refreshable { await feed.reload(session: session) }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
@@ -168,7 +190,7 @@ struct FeedPage: View {
             }
             .onScrollPhaseChange { old, new in
                 // 引っぱって離した時に開く
-                if old == .interacting, new != .interacting, canOpenExtra, overscroll >= extraThreshold {
+                if isActive, old == .interacting, new != .interacting, canOpenExtra, overscroll >= extraThreshold {
                     Haptics.success()
                     onOpenExtra()
                 }
@@ -215,7 +237,7 @@ struct FeedPage: View {
                         Text("今日のトピックを撮って、一番乗りしよう")
                     } actions: {
                         Button {
-                            router.openCamera(origin: UnitPoint(x: 0.5, y: 0.5))
+                            router.openCamera()
                         } label: {
                             Label("撮影する", systemImage: "camera.fill")
                         }

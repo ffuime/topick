@@ -9,6 +9,7 @@ struct ChatRoute: Hashable {
 
 struct MessagesView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(AppRouter.self) private var router
     @Environment(UserCache.self) private var users
     @State private var path = NavigationPath()
     @State private var showNew = false
@@ -68,7 +69,7 @@ struct MessagesView: View {
             .sheet(isPresented: $showNew) {
                 NewMessageSheet { friend in
                     showNew = false
-                    path.append(ChatRoute(otherId: friend))
+                    router.openChat(ChatRoute(otherId: friend))
                 }
             }
             .alert(
@@ -106,7 +107,9 @@ struct MessagesView: View {
         let unread = conv.unreadCount(for: uid)
         let pinned = conv.isPinned(by: uid)
 
-        NavigationLink(value: ChatRoute(otherId: other)) {
+        Button {
+            router.openChat(ChatRoute(otherId: other))
+        } label: {
             HStack(spacing: 12) {
                 UserAvatar(id: other, size: 52)
                 VStack(alignment: .leading, spacing: 3) {
@@ -143,7 +146,9 @@ struct MessagesView: View {
                 }
             }
             .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         // ラベルなしのアイコンだけ。引ききるとアイコンが端に寄る
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button {
