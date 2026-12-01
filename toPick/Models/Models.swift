@@ -78,11 +78,28 @@ struct Challenge: Codable, Identifiable, Hashable {
 }
 
 enum PostVisibility: String, Codable, CaseIterable, Identifiable {
-    case `public`, friends
+    case `public`, friends, `private`
 
     var id: String { rawValue }
-    var label: String { self == .public ? "公開" : "友だちのみ" }
-    var symbol: String { self == .public ? "globe.asia.australia.fill" : "person.2.fill" }
+    var label: String {
+        switch self {
+        case .public: "公開"
+        case .friends: "友だちのみ"
+        case .private: "自分のみ"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .public: "globe.asia.australia.fill"
+        case .friends: "person.2.fill"
+        case .private: "lock.fill"
+        }
+    }
+
+    /// 閲覧できる人 (自分のみは自分だけ)
+    func allowedIds(uid: String, friends: [String]) -> [String] {
+        self == .private ? [uid] : Array(Set([uid] + friends))
+    }
 }
 
 struct Topic: Codable, Identifiable, Hashable {

@@ -38,7 +38,7 @@ enum PostService {
             reactions: [:],
             commentCount: 0,
             visibility: visibility.rawValue,
-            allowedIds: Array(Set([uid] + me.friends)),
+            allowedIds: visibility.allowedIds(uid: uid, friends: me.friends),
             tagStyle: topic != nil && showTag ? me.tagStyle : nil
         )
         let ref = FS.posts.document()
@@ -104,7 +104,8 @@ enum PostService {
         batch.updateData(userUpdate, forDocument: FS.users.document(uid))
         try await batch.commit()
 
-        for friend in withIds {
+        // 自分のみの投稿は、一緒にいた人にも知らせない
+        for friend in (visibility == .private ? [] : withIds) {
             await NotificationService.notify(
                 to: friend, from: uid, type: "with", postId: ref.documentID,
                 text: "あなたを「一緒にいた人」に追加しました"
@@ -133,8 +134,11 @@ enum PostService {
         return snap.documents.compactMap { try? $0.data(as: CoinRecord.self) }
     }
 
-    static func setVisibility(postId: String, _ visibility: PostVisibility) async throws {
-        try await FS.posts.document(postId).updateData(["visibility": visibility.rawValue])
+    static func setVisibility(postId: String, _ visibility: PostVisibility, uid: String, friends: [String]) async throws {
+        try await FS.posts.document(postId).updateData([
+            "visibility": visibility.rawValue,
+            "allowedIds": visibility.allowedIds(uid: uid, friends: friends),
+        ])
     }
 
     static func react(postId: String, authorId: String, uid: String, emoji: String?) async {

@@ -466,29 +466,36 @@ struct CameraScreen: View {
 
             Divider().overlay(.white.opacity(0.12)).padding(.leading, 52)
 
-            Menu {
-                Picker("公開範囲", selection: $visibility) {
-                    ForEach(PostVisibility.allCases) { v in
-                        Label(v.label, systemImage: v.symbol).tag(v)
+            HStack(spacing: 12) {
+                Image(systemName: visibility.symbol)
+                    .frame(width: 24)
+                    .contentTransition(.symbolEffect(.replace))
+                Text("公開範囲")
+                Spacer(minLength: 8)
+                // メニューは「公開 / 友だちのみ / 自分のみ」の部分だけ
+                Menu {
+                    Picker("公開範囲", selection: $visibility) {
+                        ForEach(PostVisibility.allCases) { v in
+                            Label(v.label, systemImage: v.symbol).tag(v)
+                        }
                     }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(visibility.label)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.white.opacity(0.14), in: Capsule())
+                    .contentShape(Capsule())
                 }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: visibility.symbol)
-                        .frame(width: 24)
-                    Text("公開範囲")
-                    Spacer(minLength: 8)
-                    Text(visibility.label).foregroundStyle(.white.opacity(0.7))
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 50)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("公開範囲: \(visibility.label)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("公開範囲: \(visibility.label)")
+            .padding(.horizontal, 16)
+            .frame(height: 50)
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.white)

@@ -3,10 +3,12 @@ import FirebaseFirestore
 
 struct AccountView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
-        NavigationStack {
-            ProfileView(uid: session.uid ?? "")
+        @Bindable var router = router
+        NavigationStack(path: $router.accountPath) {
+            ProfileView(uid: session.uid ?? "", isTabRoot: true)
                 .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
                 .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
                 .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
@@ -19,6 +21,8 @@ struct ProfileView: View {
     @Environment(SessionStore.self) private var session
     @Environment(UserCache.self) private var users
     let uid: String
+    /// マイページタブの最初の画面 (上部のボタンは共通バーに出す)
+    var isTabRoot = false
 
     @State private var posts: [Post] = []
     @State private var lastDoc: DocumentSnapshot?
@@ -73,7 +77,7 @@ struct ProfileView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if isMe {
+            if isMe && !isTabRoot {
                 // 所持コインは左上に
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -104,7 +108,7 @@ struct ProfileView: View {
                     }
                     .accessibilityLabel("設定")
                 }
-            } else if session.uid != nil {
+            } else if !isMe && session.uid != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         let muted = (session.me?.muted ?? []).contains(uid)

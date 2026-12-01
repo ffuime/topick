@@ -193,11 +193,11 @@ struct PostCard: View {
                         UserName(id: post.authorId, handle: true)
                     }
                     .buttonStyle(.plain)
-                    if post.postVisibility == .friends {
-                        Image(systemName: "person.2.fill")
+                    if post.postVisibility != .public {
+                        Image(systemName: post.postVisibility.symbol)
                             .font(.system(size: 9))
                             .opacity(0.85)
-                            .accessibilityLabel("友だちのみ")
+                            .accessibilityLabel(post.postVisibility.label)
                     }
                     if !post.withIds.isEmpty {
                         Text("/ with")
@@ -299,15 +299,20 @@ struct PostCard: View {
     }
 
     private func setVisibility(_ v: PostVisibility) {
-        guard let id = post.id, v != post.postVisibility else { return }
+        guard let id = post.id, let me = session.me, v != post.postVisibility else { return }
         let old = post.visibility
-        withAnimation(.snappy) { post.visibility = v.rawValue }
+        let oldAllowed = post.allowedIds
+        withAnimation(.snappy) {
+            post.visibility = v.rawValue
+            post.allowedIds = v.allowedIds(uid: me.uid, friends: me.friends)
+        }
         Haptics.tap()
         Task {
             do {
-                try await PostService.setVisibility(postId: id, v)
+                try await PostService.setVisibility(postId: id, v, uid: me.uid, friends: me.friends)
             } catch {
                 post.visibility = old
+                post.allowedIds = oldAllowed
                 infoMessage = "公開範囲を変更できませんでした"
             }
         }

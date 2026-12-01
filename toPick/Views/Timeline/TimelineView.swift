@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TimelineView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(AppRouter.self) private var router
     /// 最後に開いていた「すべて / 友だち」を保存
     @AppStorage("feedMode") private var mode: FeedMode = .all
     @State private var allFeed = FeedStore(mode: .all)
@@ -13,7 +14,8 @@ struct TimelineView: View {
     @State private var page: FeedMode?
 
     var body: some View {
-        NavigationStack {
+        @Bindable var router = router
+        NavigationStack(path: $router.timelinePath) {
             // 2つのフィードを横に並べ、標準の横スクロール (ページング) で切り替える
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
@@ -46,50 +48,6 @@ struct TimelineView: View {
                 // セグメントのタップでページを移動
                 if page != new {
                     withAnimation(.smooth(duration: 0.3)) { page = new }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    FeedModePicker(mode: $mode)
-                }
-                .sharedBackgroundVisibility(.hidden)
-
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showNotifications = true
-                    } label: {
-                        Image(systemName: "bell.fill")
-                            .overlay(alignment: .topTrailing) {
-                                if session.unreadNotifications > 0 {
-                                    Circle().fill(Color.brand)
-                                        .frame(width: 8, height: 8)
-                                        .offset(x: 3, y: -2)
-                                }
-                            }
-                    }
-                    .accessibilityLabel("通知")
-
-                    Button {
-                        showTopics = true
-                    } label: {
-                        // +α を獲得したら、通知の印と同じようにアイコンの右上へ
-                        Image(systemName: "doc.questionmark.fill")
-                            .overlay(alignment: .topTrailing) {
-                                if session.extraUnlocked {
-                                    Text("+α")
-                                        .font(.system(size: 9, weight: .heavy))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(Color.brand, in: Capsule())
-                                        .fixedSize()
-                                        .offset(x: 12, y: -7)
-                                        .transition(.scale.combined(with: .opacity))
-                                }
-                            }
-                            .animation(.spring(response: 0.4, dampingFraction: 0.6), value: session.extraUnlocked)
-                    }
-                    .accessibilityLabel(session.extraUnlocked ? "今日のトピック (+α 解放済み)" : "今日のトピック")
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)

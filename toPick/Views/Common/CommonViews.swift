@@ -99,15 +99,15 @@ struct TopicTag: View {
         Text("#\(title)")
             .font(.system(size: fontSize, weight: .heavy, design: style.design))
             .foregroundStyle(style.foreground)
-            .shadow(color: style == .neon ? style.foreground.opacity(0.8) : .clear, radius: 6)
+            .shadow(color: style.glow?.opacity(0.8) ?? .clear, radius: 6)
             .lineLimit(1)
             .padding(.horizontal, fontSize * 0.55)
             .padding(.vertical, fontSize * 0.28)
             .background(style.background, in: RoundedRectangle(cornerRadius: fontSize * style.cornerRatio, style: .continuous))
             .overlay {
-                if style == .sticker {
+                if let outline = style.outline {
                     RoundedRectangle(cornerRadius: fontSize * style.cornerRatio, style: .continuous)
-                        .strokeBorder(.white, lineWidth: 2)
+                        .strokeBorder(outline, lineWidth: 2)
                 }
             }
             .rotationEffect(.degrees(-3.5))

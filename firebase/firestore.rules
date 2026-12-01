@@ -99,8 +99,10 @@ service cloud.firestore {
       // 公開投稿・自分の投稿・閲覧を許された投稿 (投稿時点の友だち) だけ読める
       allow read: if signedIn() && canReadPost(resource.data);
       allow create: if signedIn() && request.resource.data.authorId == me()
-        && request.resource.data.visibility in ['public', 'friends']
+        && request.resource.data.visibility in ['public', 'friends', 'private']
         && me() in request.resource.data.allowedIds
+        // 自分のみの投稿は、閲覧できるのが自分だけ
+        && (request.resource.data.visibility != 'private' || request.resource.data.allowedIds == [me()])
         && request.resource.data.thumb is bytes
         && request.resource.data.thumb.size() < 300000
         && !('image' in request.resource.data)
@@ -110,8 +112,10 @@ service cloud.firestore {
       // リアクションは自分のキーのみ、コメント数は +1 のみ
       allow update: if signedIn() && (
         // 投稿者は公開範囲を変更できる
-        (resource.data.authorId == me() && onlyChanges(['visibility'])
-          && request.resource.data.visibility in ['public', 'friends'])
+        (resource.data.authorId == me() && onlyChanges(['visibility', 'allowedIds'])
+          && request.resource.data.visibility in ['public', 'friends', 'private']
+          && me() in request.resource.data.allowedIds
+          && (request.resource.data.visibility != 'private' || request.resource.data.allowedIds == [me()]))
         || (onlyChanges(['reactions'])
           && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([me()]))
         || (onlyChanges(['commentCount'])
