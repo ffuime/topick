@@ -2,44 +2,29 @@ import SwiftUI
 
 struct TimelineView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(AppRouter.self) private var router
     /// 最後に開いていた「すべて / 友だち」を保存
     @AppStorage("feedMode") private var mode: FeedMode = .all
     @State private var showTopics = false
     @State private var showNotifications = false
     @State private var showExtra = false
-    /// 表示中のフィードのスクロール量 (カメラ部分を追従させる)
-    @State private var heroOffset: CGFloat = 0
 
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let heroHeight = (geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom) * 0.5
-                ZStack(alignment: .top) {
-                    // 「タップして撮影」はページ送りしても動かない (縦スクロールには追従)
-                    CameraHero()
-                        .frame(height: heroHeight)
-                        .offset(y: -heroOffset)
-                        .allowsHitTesting(false)
-
-                    // 「すべて / 友だち」は横スワイプでも切り替えられる
-                    TabView(selection: $mode) {
-                        ForEach(FeedMode.allCases) { m in
-                            FeedPage(
-                                mode: m,
-                                isActive: mode == m,
-                                heroHeight: heroHeight,
-                                insets: geo.safeAreaInsets,
-                                onHeroTap: { router.openCamera(origin: UnitPoint(x: 0.5, y: 0.3)) },
-                                onScroll: { if mode == m { heroOffset = $0 } },
-                                onOpenExtra: { showExtra = true }
-                            )
-                            .tag(m)
-                        }
+                // 「すべて / 友だち」は横スワイプでも切り替えられる
+                TabView(selection: $mode) {
+                    ForEach(FeedMode.allCases) { m in
+                        FeedPage(
+                            mode: m,
+                            isActive: mode == m,
+                            insets: geo.safeAreaInsets,
+                            onOpenExtra: { showExtra = true }
+                        )
+                        .tag(m)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-                    .ignoresSafeArea()
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .ignoresSafeArea()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -91,6 +76,9 @@ struct TimelineView: View {
             .navigationDestination(for: PostRoute.self) { route in
                 PostDetailView(postId: route.id)
             }
+            .navigationDestination(for: ChatRoute.self) { route in
+                ChatView(otherId: route.otherId, initialQuote: route.quote)
+            }
             .sheet(isPresented: $showTopics) {
                 TopicsSheet(mode: .today)
             }
@@ -107,37 +95,25 @@ struct TimelineView: View {
 /// 1つのフィード (すべて or 友だち)
 struct FeedPage: View {
     @Environment(SessionStore.self) private var session
+    @Environment(AppRouter.self) private var router
     let mode: FeedMode
     let isActive: Bool
-    let heroHeight: CGFloat
     /// ナビゲーションバー・タブバーの分。スクロール内容はバーの下まで広げつつ、この分だけ余白を取る
     let insets: EdgeInsets
-    let onHeroTap: () -> Void
-    let onScroll: (CGFloat) -> Void
     let onOpenExtra: () -> Void
 
     @State private var feed: FeedStore
     @State private var overscroll: CGFloat = 0
-    @State private var lastOffset: CGFloat = 0
+    @State private var offset: CGFloat = 0
+    @State private var refreshing = false
 
     /// 指を離した時にこれ以上引っぱっていれば +αトピックを開く
     private let extraThreshold: CGFloat = 40
 
-    init(
-        mode: FeedMode,
-        isActive: Bool,
-        heroHeight: CGFloat,
-        insets: EdgeInsets,
-        onHeroTap: @escaping () -> Void,
-        onScroll: @escaping (CGFloat) -> Void,
-        onOpenExtra: @escaping () -> Void
-    ) {
+    init(mode: FeedMode, isActive: Bool, insets: EdgeInsets, onOpenExtra: @escaping () -> Void) {
         self.mode = mode
         self.isActive = isActive
-        self.heroHeight = heroHeight
         self.insets = insets
-        self.onHeroTap = onHeroTap
-        self.onScroll = onScroll
         self.onOpenExtra = onOpenExtra
         _feed = State(initialValue: FeedStore(mode: mode))
     }
@@ -145,58 +121,71 @@ struct FeedPage: View {
     private var canOpenExtra: Bool { feed.reachedEnd && session.regularTopicsDone }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                // 背面のカメラ部分をタップできるよう、同じ高さの透明な領域を置く
-                Color.clear
-                    .frame(height: heroHeight)
-                    .contentShape(Rectangle())
-                    .onTapGesture { onHeroTap() }
-                    .accessibilityLabel("タップして撮影")
-                    .accessibilityAddTraits(.isButton)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 18) {
+                    Color.clear.frame(height: 0).id("top")
 
-                LazyVStack(spacing: 18) {
-                    ForEach($feed.posts) { $post in
-                        PostCard(post: $post) {
-                            feed.remove(post.id)
-                        }
-                        .onAppear {
-                            if post.id == feed.posts.last?.id {
-                                Task { await feed.loadMore(session: session) }
+                    if refreshing {
+                        ProgressView()
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .scale))
+                    }
+
+                    LazyVStack(spacing: 18) {
+                        ForEach($feed.posts) { $post in
+                            PostCard(post: $post) {
+                                feed.remove(post.id)
+                            }
+                            .onAppear {
+                                if post.id == feed.posts.last?.id {
+                                    Task { await feed.loadMore(session: session) }
+                                }
                             }
                         }
                     }
-                }
 
-                footer
+                    footer
+                }
+                .padding(.top, 8)
             }
-        }
-        .scrollIndicators(.hidden)
-        .contentMargins(.top, insets.top, for: .scrollContent)
-        .contentMargins(.bottom, insets.bottom, for: .scrollContent)
-        .ignoresSafeArea()
-        .refreshable { await feed.reload(session: session) }
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.y + geo.contentInsets.top
-        } action: { _, value in
-            lastOffset = value
-            if isActive { onScroll(value) }
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
-            return geo.contentOffset.y - max(maxOffset, 0)
-        } action: { _, value in
-            overscroll = value
-        }
-        .onScrollPhaseChange { old, new in
-            // 引っぱって離した時に開く
-            if old == .interacting, new != .interacting, canOpenExtra, overscroll >= extraThreshold {
-                Haptics.success()
-                onOpenExtra()
+            .scrollIndicators(.hidden)
+            .contentMargins(.top, insets.top, for: .scrollContent)
+            .contentMargins(.bottom, insets.bottom, for: .scrollContent)
+            .scrollEdgeEffectHidden(true, for: [.top, .bottom])
+            .ignoresSafeArea()
+            .refreshable { await feed.reload(session: session) }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, value in
+                offset = value
             }
-        }
-        .onChange(of: isActive) { _, active in
-            if active { onScroll(lastOffset) }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
+                return geo.contentOffset.y - max(maxOffset, 0)
+            } action: { _, value in
+                overscroll = value
+            }
+            .onScrollPhaseChange { old, new in
+                // 引っぱって離した時に開く
+                if old == .interacting, new != .interacting, canOpenExtra, overscroll >= extraThreshold {
+                    Haptics.success()
+                    onOpenExtra()
+                }
+            }
+            .onChange(of: router.reselectCount[.timeline] ?? 0) {
+                // 選択中のタブをもう一度タップ: 最上部へ。最上部なら更新
+                guard isActive else { return }
+                if offset > 4 {
+                    withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) }
+                } else {
+                    Task {
+                        withAnimation(.smooth) { refreshing = true }
+                        await feed.reload(session: session)
+                        withAnimation(.smooth) { refreshing = false }
+                    }
+                }
+            }
         }
         .task {
             if feed.posts.isEmpty { await feed.reload(session: session) }
@@ -220,10 +209,20 @@ struct FeedPage: View {
         } else {
             VStack(spacing: 14) {
                 if feed.posts.isEmpty {
-                    Text(mode == .friends ? "友だちの投稿はまだありません" : "まだ投稿がありません")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 24)
+                    ContentUnavailableView {
+                        Label(mode == .friends ? "今日の友だちの投稿はまだありません" : "今日の投稿はまだありません", systemImage: "camera")
+                    } description: {
+                        Text("今日のトピックを撮って、一番乗りしよう")
+                    } actions: {
+                        Button {
+                            router.openCamera(origin: UnitPoint(x: 0.5, y: 0.5))
+                        } label: {
+                            Label("撮影する", systemImage: "camera.fill")
+                        }
+                        .buttonStyle(.brandFill)
+                    }
+                    .padding(.top, 60)
+                    .padding(.bottom, 24)
                 }
                 if session.regularTopicsDone {
                     OverscrollIndicator(progress: overscroll / extraThreshold)
@@ -236,7 +235,7 @@ struct FeedPage: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 72)
+            .padding(.top, 48)
             .padding(.bottom, 140)
         }
     }
@@ -337,86 +336,5 @@ enum SegmentLabel {
         }.withRenderingMode(.alwaysTemplate)
         cache[key] = img
         return img
-    }
-}
-
-/// タイムライン最上部のカメラ (3Dモデルは後で差し替え予定のため 2D で描画)
-struct CameraHero: View {
-    @Environment(SessionStore.self) private var session
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 0)
-            LogoView()
-                .frame(width: 120)
-            CameraIllustration()
-                .frame(width: 190, height: 140)
-                .phaseAnimator([0.0, 1.0]) { content, phase in
-                    content
-                        .rotationEffect(.degrees(phase == 0 ? -4 : 3))
-                        .offset(y: phase == 0 ? -4 : 4)
-                } animation: { _ in .easeInOut(duration: 2.4) }
-            VStack(spacing: 4) {
-                Text("タップして撮影")
-                    .font(.headline)
-                if let first = session.today?.topics.first {
-                    Text("今日のトピック: #\(first.title) ほか")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-struct CameraIllustration: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            ZStack {
-                // ファインダー部
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary)
-                    .frame(width: w * 0.34, height: h * 0.2)
-                    .position(x: w * 0.5, y: h * 0.14)
-                // シャッター
-                Capsule()
-                    .fill(Color.primary)
-                    .frame(width: w * 0.14, height: h * 0.09)
-                    .position(x: w * 0.2, y: h * 0.17)
-                // ボディ
-                RoundedRectangle(cornerRadius: h * 0.16, style: .continuous)
-                    .fill(Color.primary)
-                    .frame(width: w, height: h * 0.78)
-                    .position(x: w * 0.5, y: h * 0.6)
-                // レンズ
-                Circle()
-                    .fill(Color(.systemBackground))
-                    .frame(width: h * 0.62)
-                    .position(x: w * 0.5, y: h * 0.6)
-                Circle()
-                    .fill(Color.primary)
-                    .frame(width: h * 0.48)
-                    .position(x: w * 0.5, y: h * 0.6)
-                Circle()
-                    .fill(
-                        RadialGradient(colors: [Color(.systemGray2), Color(.systemGray6)], center: .topLeading, startRadius: 2, endRadius: h * 0.3)
-                    )
-                    .frame(width: h * 0.34)
-                    .position(x: w * 0.5, y: h * 0.6)
-                Circle()
-                    .fill(.white.opacity(0.8))
-                    .frame(width: h * 0.07)
-                    .position(x: w * 0.45, y: h * 0.54)
-                // フラッシュ
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color(.systemBackground))
-                    .frame(width: w * 0.12, height: h * 0.07)
-                    .position(x: w * 0.83, y: h * 0.36)
-            }
-        }
     }
 }

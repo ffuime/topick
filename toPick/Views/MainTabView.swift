@@ -15,6 +15,12 @@ struct CameraRequest: Identifiable {
 @Observable
 final class AppRouter {
     var cameraRequest: CameraRequest?
+    /// 選択中のタブがもう一度タップされた回数 (最上部へ戻る / 更新)
+    var reselectCount: [AppTab: Int] = [:]
+
+    func reselect(_ tab: AppTab) {
+        reselectCount[tab, default: 0] += 1
+    }
 
     /// タブバーのカメラボタンの位置
     static let tabCameraOrigin = UnitPoint(x: 0.88, y: 0.955)
@@ -42,6 +48,9 @@ struct MainTabView: View {
         Binding(
             get: { selection },
             set: { new in
+                if new == selection {
+                    router.reselect(new)
+                }
                 if new == .account {
                     let now = Date()
                     if selection == .account, let last = lastAccountTap, now.timeIntervalSince(last) < 0.4 {
@@ -61,6 +70,7 @@ struct MainTabView: View {
         TabView(selection: tabSelection) {
             Tab(value: AppTab.timeline) {
                 TimelineView()
+                    .tabEntrance(selection == .timeline)
             } label: {
                 Label {
                     Text("タイムライン")
@@ -72,6 +82,7 @@ struct MainTabView: View {
 
             Tab(value: AppTab.messages) {
                 MessagesView()
+                    .tabEntrance(selection == .messages)
             } label: {
                 Label {
                     Text("メッセージ")
@@ -84,6 +95,7 @@ struct MainTabView: View {
 
             Tab(value: AppTab.account) {
                 AccountView()
+                    .tabEntrance(selection == .account)
             } label: {
                 Label {
                     Text("マイページ")
@@ -168,5 +180,29 @@ enum TabAvatar {
 
         cache[key] = img
         return img
+    }
+}
+
+/// タブを切り替えた時、表示されたタブの中身をふわっと出す
+private struct TabEntrance: ViewModifier {
+    let active: Bool
+    @State private var shown = true
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.97)
+            .offset(y: shown ? 0 : 10)
+            .onChange(of: active) { _, isActive in
+                guard isActive else { return }
+                shown = false
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { shown = true }
+            }
+    }
+}
+
+extension View {
+    func tabEntrance(_ active: Bool) -> some View {
+        modifier(TabEntrance(active: active))
     }
 }

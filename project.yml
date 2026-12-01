@@ -49,6 +49,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: topick
         INFOPLIST_KEY_NSCameraUsageDescription: お題に合わせて写真を撮影するためにカメラを使用します。
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: プロフィール画像を選ぶために写真ライブラリを使用します。
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: 自分の投稿を写真ライブラリに保存するために使用します。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

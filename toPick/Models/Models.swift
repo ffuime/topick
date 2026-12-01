@@ -15,12 +15,19 @@ struct AppUser: Codable, Identifiable, Hashable {
     var doneTopicIds: [String]
     /// +αトピックを最後に見た日 (この日は +α がトピック一覧に追加される)
     var extraSeenDate: String?
+    /// 非公開アカウント (投稿は友だちだけに見える)
+    var isPrivate: Bool?
+    /// アプリ内コイン
+    var coins: Int?
+    /// チャレンジID -> 撮影枚数
+    var challengeCounts: [String: Int]?
 
     var uid: String { id ?? "" }
+    var privateAccount: Bool { isPrivate ?? false }
 }
 
 enum Difficulty: Int, CaseIterable {
-    case easy = 1, normal = 2, hard = 3, extreme = 4
+    case easy = 1, normal = 2, hard = 3, extreme = 4, challenge = 5
 
     var label: String {
         switch self {
@@ -28,10 +35,44 @@ enum Difficulty: Int, CaseIterable {
         case .normal: "ふつう"
         case .hard: "むずかしい"
         case .extreme: "+α"
+        case .challenge: "チャレンジ"
         }
     }
 
-    var stars: Int { rawValue }
+    var stars: Int { min(rawValue, 4) }
+
+    /// お題をはじめてクリアした時にもらえるコイン (チャレンジは1枚ごと)
+    var coinReward: Int {
+        switch self {
+        case .easy: 1
+        case .normal: 2
+        case .hard: 3
+        case .extreme: 5
+        case .challenge: 3
+        }
+    }
+}
+
+/// 週間・月間チャレンジ
+struct Challenge: Codable, Identifiable, Hashable {
+    var id: String
+    var kind: String
+    var title: String
+    var hint: String?
+    var startDate: String
+    var endDate: String
+
+    var isWeekly: Bool { kind == "week" }
+    var kindLabel: String { isWeekly ? "週間チャレンジ" : "月間チャレンジ" }
+    var asTopic: Topic { Topic(id: id, title: title, difficulty: Difficulty.challenge.rawValue, hint: hint) }
+}
+
+enum PostVisibility: String, Codable, CaseIterable, Identifiable {
+    case `public`, friends
+
+    var id: String { rawValue }
+    var label: String { self == .public ? "公開" : "友だちのみ" }
+    var symbol: String { self == .public ? "globe.asia.australia.fill" : "person.2.fill" }
 }
 
 struct Topic: Codable, Identifiable, Hashable {
@@ -65,6 +106,12 @@ struct Post: Codable, Identifiable, Hashable {
     var createdAt: Date
     var reactions: [String: String]
     var commentCount: Int
+    /// 公開範囲 (古い投稿は未設定 = 公開)
+    var visibility: String?
+    /// 閲覧できるユーザー (投稿者 + 投稿時点の友だち)
+    var allowedIds: [String]?
+
+    var postVisibility: PostVisibility { PostVisibility(rawValue: visibility ?? "public") ?? .public }
 }
 
 struct PostComment: Codable, Identifiable, Hashable {

@@ -482,6 +482,23 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle(isOn: Binding(
+                        get: { session.me?.privateAccount ?? false },
+                        set: { value in
+                            Haptics.tap()
+                            Task { try? await session.setPrivate(value) }
+                        }
+                    )) {
+                        Label("非公開アカウント", systemImage: "lock.fill")
+                    }
+                    .tint(Color.brand)
+                } header: {
+                    Text("プライバシー")
+                } footer: {
+                    Text("非公開にすると、投稿は友だちだけが見られます。「すべて」のタイムラインには出ません。新しい投稿の公開範囲も「友だちのみ」が初期値になります。")
+                }
+
+                Section {
                     Button {
                         showAccounts = true
                     } label: {

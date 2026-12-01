@@ -59,10 +59,23 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---- 週間・月間チャレンジ (GitHub Actions が書き込む) ----
+    match /challenges/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
     // ---- 投稿 ----
     match /posts/{postId} {
-      allow read: if signedIn();
+      // 公開投稿・自分の投稿・閲覧を許された投稿 (投稿時点の友だち) だけ読める
+      allow read: if signedIn() && (
+        resource.data.get('visibility', 'public') == 'public'
+        || resource.data.authorId == me()
+        || me() in resource.data.get('allowedIds', [])
+      );
       allow create: if signedIn() && request.resource.data.authorId == me()
+        && request.resource.data.visibility in ['public', 'friends']
+        && me() in request.resource.data.allowedIds
         && request.resource.data.image is bytes
         && request.resource.data.image.size() < 1000000
         && request.resource.data.reactions.size() == 0
@@ -70,7 +83,10 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.authorId == me();
       // リアクションは自分のキーのみ、コメント数は +1 のみ
       allow update: if signedIn() && (
-        (onlyChanges(['reactions'])
+        // 投稿者は公開範囲を変更できる
+        (resource.data.authorId == me() && onlyChanges(['visibility'])
+          && request.resource.data.visibility in ['public', 'friends'])
+        || (onlyChanges(['reactions'])
           && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([me()]))
         || (onlyChanges(['commentCount'])
           && request.resource.data.commentCount == resource.data.commentCount + 1)

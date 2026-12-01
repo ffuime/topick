@@ -10,10 +10,13 @@ struct CommentsSheet: View {
     @State private var loading = true
     @State private var text = ""
     @State private var sending = false
+    @State private var path = NavigationPath()
     @FocusState private var focused: Bool
 
+    private var isMyPost: Bool { post.authorId == session.uid }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if loading {
                     ProgressView()
@@ -36,6 +39,27 @@ struct CommentsSheet: View {
                             }
                         }
                         .listRowSeparator(.hidden)
+                        // 自分の投稿へのコメントには、メッセージで返信できる
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            if canReplyByMessage(c) {
+                                Button {
+                                    replyByMessage(c)
+                                } label: {
+                                    Image(systemName: "paperplane.fill")
+                                }
+                                .tint(Color.brand)
+                                .accessibilityLabel("メッセージで返信")
+                            }
+                        }
+                        .contextMenu {
+                            if canReplyByMessage(c) {
+                                Button {
+                                    replyByMessage(c)
+                                } label: {
+                                    Label("メッセージで返信", systemImage: "paperplane.fill")
+                                }
+                            }
+                        }
                     }
                     .listStyle(.plain)
                 }
@@ -52,6 +76,11 @@ struct CommentsSheet: View {
                     send()
                 }
             }
+            .navigationDestination(for: ChatRoute.self) { route in
+                ChatView(otherId: route.otherId, initialQuote: route.quote)
+            }
+            .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+            .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
         .presentationDetents([.medium, .large])
         .task {
@@ -60,6 +89,16 @@ struct CommentsSheet: View {
             loading = false
             await users.load(comments.map(\.authorId))
         }
+    }
+
+    private func canReplyByMessage(_ c: PostComment) -> Bool {
+        isMyPost && c.authorId != session.uid
+    }
+
+    private func replyByMessage(_ c: PostComment) {
+        Haptics.tap()
+        let topic = post.topicTitle.map { "#\($0) へのコメント: " } ?? "コメント: "
+        path.append(ChatRoute(otherId: c.authorId, quote: topic + String(c.text.prefix(50))))
     }
 
     private func send() {
@@ -186,6 +225,17 @@ struct TopicsSheet: View {
                     } footer: {
                         Text("毎朝5時に新しいトピックが配られます")
                     }
+                    if !session.challenges.isEmpty {
+                        Section {
+                            ForEach(session.challenges) { ch in
+                                challengeRow(ch)
+                            }
+                        } header: {
+                            Text("チャレンジ")
+                        } footer: {
+                            Text("期間中に何枚撮れるか挑戦しよう。1枚ごとに \(Difficulty.challenge.coinReward) コイン。")
+                        }
+                    }
                     // +α は通常トピックを全部撮って、一度見たあとだけ一覧に出る
                     if showsExtra {
                         Section {
@@ -233,6 +283,59 @@ struct TopicsSheet: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+    }
+
+    private func challengeRow(_ ch: Challenge) -> some View {
+        let count = session.challengeCount(ch.id)
+        return Button {
+            Haptics.tap()
+            if let onPick {
+                onPick(ch.asTopic)
+                dismiss()
+            } else {
+                dismiss()
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    router.openCamera(topic: ch.asTopic)
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        DifficultyBadge(difficulty: Difficulty.challenge.rawValue)
+                        Text(ch.kindLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text("〜\(ch.endDate.dropFirst(5).replacingOccurrences(of: "-", with: "/"))")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Text(ch.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    if let hint = ch.hint, !hint.isEmpty {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                VStack(spacing: 0) {
+                    Text("\(count)")
+                        .font(.title2.weight(.heavy))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text("枚")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(count > 0 ? Color.brand : Color.secondary)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ topic: Topic, isNew: Bool) -> some View {

@@ -30,6 +30,9 @@ struct CameraScreen: View {
     @State private var pinchStart: CGFloat?
     @FocusState private var captionFocused: Bool
     @State private var revealed = false
+    @State private var visibility: PostVisibility = .public
+    @State private var visibilityInitialized = false
+    @State private var earnedCoins: Int?
 
     init(initialTopic: Topic?, origin: UnitPoint = UnitPoint(x: 0.5, y: 0.5)) {
         self.initialTopic = initialTopic
@@ -64,6 +67,18 @@ struct CameraScreen: View {
         .environment(\.colorScheme, .dark)
         .statusBarHidden(dragOffset == 0)
         .task { await camera.start() }
+        .onAppear {
+            if !visibilityInitialized {
+                visibilityInitialized = true
+                visibility = (session.me?.privateAccount ?? false) ? .friends : .public
+            }
+        }
+        .overlay {
+            if let coins = earnedCoins {
+                CoinToast(coins: coins)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
         .onDisappear { camera.stop() }
         .onChange(of: captionFocused) { _, focused in
             if !focused && editingCaption { finishCaption() }
@@ -433,7 +448,7 @@ struct CameraScreen: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     topicChip(nil)
-                    ForEach(session.visibleTopics) { topic in
+                    ForEach(session.pickableTopics) { topic in
                         topicChip(topic)
                     }
                 }
@@ -450,6 +465,15 @@ struct CameraScreen: View {
                 .tint(Color.brand)
                 .padding(.horizontal, 22)
             }
+
+            // 公開範囲 (非公開アカウントは「友だちのみ」が初期値)
+            Picker("公開範囲", selection: $visibility) {
+                ForEach(PostVisibility.allCases) { v in
+                    Label(v.label, systemImage: v.symbol).tag(v)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 22)
 
             Button {
                 send()
@@ -610,16 +634,22 @@ struct CameraScreen: View {
         sending = true
         Task {
             do {
-                try await PostService.create(
+                let coins = try await PostService.create(
                     image: image,
                     topic: selectedTopic,
                     showTag: showTag,
                     caption: caption,
                     withIds: Array(withIds),
+                    visibility: visibility,
                     me: me
                 )
                 Haptics.success()
                 session.feedVersion += 1
+                if coins > 0 {
+                    // もらえたコインを少し見せてから閉じる
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { earnedCoins = coins }
+                    try? await Task.sleep(for: .milliseconds(1100))
+                }
                 close()
             } catch {
                 errorMessage = error.localizedDescription
@@ -657,5 +687,29 @@ struct PressableStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.6 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
             .sensoryFeedback(.impact(weight: .medium), trigger: configuration.isPressed) { _, pressed in pressed }
+    }
+}
+
+/// 投稿でもらえたコインの表示
+struct CoinToast: View {
+    let coins: Int
+    @State private var bounce = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "dollarsign.circle.fill")
+                .font(.system(size: 64))
+                .foregroundStyle(.yellow, .orange)
+                .symbolEffect(.bounce, value: bounce)
+            Text("+\(coins) コイン")
+                .font(.title2.weight(.heavy))
+                .foregroundStyle(.white)
+            Text("お題クリア！")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.8))
+        }
+        .padding(28)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .onAppear { bounce.toggle() }
     }
 }

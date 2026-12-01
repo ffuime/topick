@@ -55,8 +55,12 @@ struct DifficultyBadge: View {
     var body: some View {
         let level = Difficulty(rawValue: difficulty) ?? .normal
         HStack(spacing: 1) {
-            ForEach(0..<min(level.stars, 4), id: \.self) { _ in
-                Image(systemName: "star.fill")
+            if level == .challenge {
+                Image(systemName: "trophy.fill")
+            } else {
+                ForEach(0..<min(level.stars, 4), id: \.self) { _ in
+                    Image(systemName: "star.fill")
+                }
             }
         }
         .font(.system(size: 9, weight: .bold))
@@ -69,6 +73,7 @@ struct DifficultyBadge: View {
         case .normal: .orange
         case .hard: .red
         case .extreme: .purple
+        case .challenge: .yellow
         }
     }
 }

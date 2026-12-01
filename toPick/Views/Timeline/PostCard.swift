@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 
 struct PostCard: View {
     @Environment(SessionStore.self) private var session
@@ -6,6 +7,7 @@ struct PostCard: View {
     @Binding var post: Post
     var onDelete: () -> Void = {}
 
+    @AppStorage("recentReactions") private var recentRaw = ""
     @State private var overlayHidden = false
     @State private var pressTask: Task<Void, Never>?
     @State private var showComments = false
@@ -13,6 +15,11 @@ struct PostCard: View {
     @State private var showReactions = false
     @State private var reportMessage: String?
     @State private var confirmDelete = false
+    @State private var infoMessage: String?
+    @State private var zoom: CGFloat = 1
+    @State private var zoomAnchor: UnitPoint = .center
+    @State private var burst: String?
+    @State private var burstToken = 0
 
     private var image: UIImage? {
         ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.image)
@@ -23,23 +30,33 @@ struct PostCard: View {
         return post.reactions[uid]
     }
 
+    private var isMine: Bool { post.authorId == session.uid }
+
+    /// 直前に使ったリアクション (なければハート)
+    private var lastReaction: String {
+        recentRaw.split(separator: " ").first.map(String.init) ?? "❤️"
+    }
+
+    private var zooming: Bool { zoom > 1.01 }
+    private var hidden: Bool { overlayHidden || zooming }
+
     var body: some View {
         PhotoFrame(image: image)
             .overlay {
                 LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.3)], startPoint: .top, endPoint: .bottom)
-                    .opacity(overlayHidden ? 0 : 1)
+                    .opacity(hidden ? 0 : 1)
                     .allowsHitTesting(false)
             }
             .overlay(alignment: .top) {
                 header
                     .padding(12)
-                    .hideable(overlayHidden, anchor: .topLeading)
+                    .hideable(hidden, anchor: .topLeading)
             }
             .overlay {
                 if !post.caption.isEmpty {
                     CaptionText(text: post.caption)
                         .offset(y: 56)
-                        .hideable(overlayHidden, anchor: .center)
+                        .hideable(hidden, anchor: .center)
                         .allowsHitTesting(false)
                 }
             }
@@ -49,17 +66,34 @@ struct PostCard: View {
                         .padding(.leading, 16)
                         .padding(.bottom, 44)
                         .padding(.trailing, 76)
-                        .hideable(overlayHidden, anchor: .bottomLeading)
+                        .hideable(hidden, anchor: .bottomLeading)
                         .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
                 actions
                     .padding(12)
-                    .hideable(overlayHidden, anchor: .bottomTrailing)
+                    .hideable(hidden, anchor: .bottomTrailing)
+            }
+            .overlay {
+                // ダブルタップした時のリアクション演出
+                if let burst {
+                    Text(burst)
+                        .font(.system(size: 110))
+                        .shadow(color: .black.opacity(0.3), radius: 12)
+                        .transition(.asymmetric(
+                            insertion: .scale(scale: 0.3).combined(with: .opacity),
+                            removal: .scale(scale: 1.4).combined(with: .opacity)
+                        ))
+                        .id(burstToken)
+                        .allowsHitTesting(false)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .onTapGesture(count: 2) {
+                quickReact()
+            }
             .onLongPressGesture(minimumDuration: 600, maximumDistance: 12) {
             } onPressingChanged: { pressing in
                 pressTask?.cancel()
@@ -74,6 +108,19 @@ struct PostCard: View {
                     withAnimation(.smooth(duration: 0.28)) { overlayHidden = false }
                 }
             }
+            // ピンチで拡大。指を離すと元に戻る
+            .scaleEffect(zoom, anchor: zoomAnchor)
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        if !zooming { zoomAnchor = value.startAnchor }
+                        zoom = min(max(value.magnification, 1), 4)
+                    }
+                    .onEnded { _ in
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) { zoom = 1 }
+                    }
+            )
+            .zIndex(zooming ? 10 : 0)
             .padding(.horizontal, 10)
             .sheet(isPresented: $showComments) {
                 CommentsSheet(post: $post)
@@ -86,10 +133,13 @@ struct PostCard: View {
             } message: {
                 Text(reportMessage ?? "")
             }
+            .alert(infoMessage ?? "", isPresented: Binding(get: { infoMessage != nil }, set: { if !$0 { infoMessage = nil } })) {
+                Button("OK") {}
+            }
             .alert("この投稿を削除しますか？", isPresented: $confirmDelete) {
                 Button("削除", role: .destructive) {
                     Task {
-                        if let id = post.id { try? await PostService.delete(postId: id) }
+                        if let id = post.id { try? await PostService.delete(postId: id, authorId: post.authorId) }
                         onDelete()
                     }
                 }
@@ -111,8 +161,15 @@ struct PostCard: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 NavigationLink(value: UserRoute(id: post.authorId)) {
-                    UserName(id: post.authorId)
-                        .font(.subheadline.weight(.bold))
+                    HStack(spacing: 4) {
+                        UserName(id: post.authorId)
+                            .font(.subheadline.weight(.bold))
+                        if users.users[post.authorId]?.privateAccount == true {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .accessibilityLabel("非公開アカウント")
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
 
@@ -121,6 +178,12 @@ struct PostCard: View {
                         UserName(id: post.authorId, handle: true)
                     }
                     .buttonStyle(.plain)
+                    if post.postVisibility == .friends {
+                        Image(systemName: "person.2.fill")
+                            .font(.system(size: 9))
+                            .opacity(0.85)
+                            .accessibilityLabel("友だちのみ")
+                    }
                     if !post.withIds.isEmpty {
                         Text("/ with")
                             .opacity(0.8)
@@ -142,22 +205,37 @@ struct PostCard: View {
             Spacer(minLength: 4)
 
             Menu {
-                Button {
-                    report("inappropriate")
-                } label: {
-                    Label("この投稿を通報", systemImage: "exclamationmark.bubble.fill")
-                }
-                Button {
-                    report("offTopic")
-                } label: {
-                    Label("トピックに即していない", systemImage: "questionmark.video.fill")
-                }
-                if post.authorId == session.uid {
+                if isMine {
+                    Button {
+                        saveToPhotos()
+                    } label: {
+                        Label("写真に保存", systemImage: "square.and.arrow.down")
+                    }
+                    Divider()
+                    Picker(selection: Binding(get: { post.postVisibility }, set: { setVisibility($0) })) {
+                        ForEach(PostVisibility.allCases) { v in
+                            Label(v.label, systemImage: v.symbol).tag(v)
+                        }
+                    } label: {
+                        Label("公開範囲", systemImage: post.postVisibility.symbol)
+                    }
+                    .pickerStyle(.menu)
                     Divider()
                     Button(role: .destructive) {
                         confirmDelete = true
                     } label: {
                         Label("投稿を削除", systemImage: "trash")
+                    }
+                } else {
+                    Button {
+                        report("inappropriate")
+                    } label: {
+                        Label("この投稿を通報", systemImage: "exclamationmark.bubble.fill")
+                    }
+                    Button {
+                        report("offTopic")
+                    } label: {
+                        Label("トピックに即していない", systemImage: "questionmark.video.fill")
                     }
                 }
             } label: {
@@ -179,15 +257,49 @@ struct PostCard: View {
             : "この投稿を通報しました。内容を確認します。"
     }
 
+    private func saveToPhotos() {
+        guard let image = UIImage(data: post.image) else { return }
+        Task {
+            do {
+                try await PhotoSaver.save(image)
+                Haptics.success()
+                infoMessage = "写真に保存しました"
+            } catch {
+                infoMessage = "保存できませんでした。設定アプリで写真へのアクセスを許可してください。"
+            }
+        }
+    }
+
+    private func setVisibility(_ v: PostVisibility) {
+        guard let id = post.id, v != post.postVisibility else { return }
+        let old = post.visibility
+        withAnimation(.snappy) { post.visibility = v.rawValue }
+        Haptics.tap()
+        Task {
+            do {
+                try await PostService.setVisibility(postId: id, v)
+            } catch {
+                post.visibility = old
+                infoMessage = "公開範囲を変更できませんでした"
+            }
+        }
+    }
+
     // MARK: - Actions
 
     private var actions: some View {
         VStack(spacing: 10) {
             VStack(spacing: 2) {
-                OverlayButton(symbol: myReaction == nil ? "heart.fill" : nil, emoji: myReaction) {
-                    Haptics.tap()
-                    showReactions = true
-                }
+                // タップで選ぶ / 長押しで直前のリアクション
+                OverlayButton(
+                    symbol: myReaction == nil ? "heart.fill" : nil,
+                    emoji: myReaction,
+                    action: {
+                        Haptics.tap()
+                        showReactions = true
+                    },
+                    longPressAction: { quickReact() }
+                )
                 .sheet(isPresented: $showReactions) {
                     ReactionSheet(reactions: post.reactions, current: myReaction) { emoji in
                         showReactions = false
@@ -226,12 +338,43 @@ struct PostCard: View {
         return "\(top) \(post.reactions.count)"
     }
 
+    /// 直前にしたリアクションをすぐ付ける (ダブルタップ / ボタン長押し)
+    private func quickReact() {
+        let emoji = lastReaction
+        Haptics.success()
+        burstToken += 1
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) { burst = emoji }
+        let token = burstToken
+        Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            guard token == burstToken else { return }
+            withAnimation(.easeOut(duration: 0.3)) { burst = nil }
+        }
+        if myReaction != emoji { setReaction(emoji) }
+    }
+
     private func setReaction(_ emoji: String?) {
         guard let uid = session.uid, let id = post.id else { return }
+        if let emoji {
+            var list = recentRaw.split(separator: " ").map(String.init).filter { $0 != emoji }
+            list.insert(emoji, at: 0)
+            recentRaw = list.prefix(12).joined(separator: " ")
+        }
         withAnimation(.bouncy) {
             if let emoji { post.reactions[uid] = emoji } else { post.reactions.removeValue(forKey: uid) }
         }
         Task { await PostService.react(postId: id, authorId: post.authorId, uid: uid, emoji: emoji) }
+    }
+}
+
+/// 写真ライブラリへの保存
+enum PhotoSaver {
+    static func save(_ image: UIImage) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { throw AppError.notSignedIn }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }
     }
 }
 
@@ -240,26 +383,40 @@ struct OverlayButton: View {
     var symbol: String?
     var emoji: String?
     let action: () -> Void
+    /// 長押しした時の動作 (指定するとタップと長押しを使い分ける)
+    var longPressAction: (() -> Void)? = nil
 
     var body: some View {
-        Button(action: action) {
-            Group {
-                if let emoji {
-                    Text(emoji).font(.system(size: 22))
-                } else if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+        if let longPressAction {
+            label
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
+                .onTapGesture(perform: action)
+                .onLongPressGesture(minimumDuration: 0.4, perform: longPressAction)
+                .accessibilityAddTraits(.isButton)
+        } else {
+            Button(action: action) {
+                label
             }
-            .frame(width: 46, height: 46)
-            .contentTransition(.symbolEffect(.replace))
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+    }
+
+    private var label: some View {
+        Group {
+            if let emoji {
+                Text(emoji).font(.system(size: 22))
+            } else if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 46, height: 46)
+        .contentTransition(.symbolEffect(.replace))
     }
 }
-
 /// リアクションを選ぶシート。よく使う絵文字から選ぶか、絵文字キーボードで自由に入力できる
 struct ReactionSheet: View {
     let reactions: [String: String]

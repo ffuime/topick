@@ -25,6 +25,8 @@ final class SessionStore {
     var topicDate: String = DayClock.topicDate()
     var today: DailyTopics?
     var topicsLoaded = false
+    /// 今週・今月のチャレンジ
+    var challenges: [Challenge] = []
 
     var conversations: [Conversation] = []
     var notifications: [AppNotification] = []
@@ -65,6 +67,15 @@ final class SessionStore {
     var visibleTopics: [Topic] {
         guard let today else { return [] }
         return today.topics + (extraUnlocked ? today.extra : [])
+    }
+
+    /// 撮影時に選べるお題 (日替わり + チャレンジ)
+    var pickableTopics: [Topic] {
+        visibleTopics + challenges.map(\.asTopic)
+    }
+
+    func challengeCount(_ id: String) -> Int {
+        me?.challengeCounts?[id] ?? 0
     }
 
     func markExtraSeen() async {
@@ -201,6 +212,9 @@ final class SessionStore {
         listeners.removeAll()
         topicsListener?.remove()
         topicsListener = nil
+        challengeListeners.forEach { $0.remove() }
+        challengeListeners = []
+        challenges = []
         conversations = []
         notifications = []
         incomingRequests = []
@@ -241,7 +255,27 @@ final class SessionStore {
         listeners.append(l)
     }
 
+    @ObservationIgnored private var challengeListeners: [ListenerRegistration] = []
+
+    private func listenChallenges() {
+        challengeListeners.forEach { $0.remove() }
+        challengeListeners = []
+        challenges = []
+        for id in [DayClock.weekId(), DayClock.monthId()] {
+            let l = FS.db.collection("challenges").document(id).addSnapshotListener { [weak self] snap, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    var list = self.challenges.filter { $0.id != id }
+                    if let c = try? snap?.data(as: Challenge.self) { list.append(c) }
+                    self.challenges = list.sorted { $0.isWeekly && !$1.isWeekly }
+                }
+            }
+            challengeListeners.append(l)
+        }
+    }
+
     private func listenTopics() {
+        listenChallenges()
         topicsListener?.remove()
         topicsLoaded = false
         today = nil
@@ -366,6 +400,11 @@ final class SessionStore {
         batch.setData(["uid": uid], forDocument: FS.db.collection("handles").document(handle))
         try batch.setData(from: user, forDocument: FS.users.document(uid))
         try await batch.commit()
+    }
+
+    func setPrivate(_ isPrivate: Bool) async throws {
+        guard let uid else { throw AppError.notSignedIn }
+        try await FS.users.document(uid).updateData(["isPrivate": isPrivate])
     }
 
     func updateProfile(displayName: String, bio: String, avatar: Data?, removeAvatar: Bool) async throws {

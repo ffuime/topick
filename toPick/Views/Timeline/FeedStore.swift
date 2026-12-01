@@ -55,10 +55,14 @@ final class FeedStore {
         isLoading = true
         defer { if gen == generation { isLoading = false } }
 
-        var query: Query = FS.posts
-        if mode == .friends {
-            let ids = Array(([uid] + session.friends).prefix(30))
-            query = query.whereField("authorId", in: ids)
+        // タイムラインには今日 (5:00〜翌4:59) の投稿だけを並べる
+        var query: Query = FS.posts.whereField("date", isEqualTo: DayClock.topicDate())
+        switch mode {
+        case .all:
+            query = query.whereField("visibility", isEqualTo: PostVisibility.public.rawValue)
+        case .friends:
+            // 自分と、投稿時点で友だちだった人の投稿 (公開範囲が友だちのみでも見える)
+            query = query.whereField("allowedIds", arrayContains: uid)
         }
         query = query.order(by: "createdAt", descending: true).limit(to: pageSize)
         if let lastDocument { query = query.start(afterDocument: lastDocument) }

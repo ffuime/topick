@@ -32,15 +32,34 @@ struct ProfileView: View {
 
     @Namespace private var avatarNS
     @State private var showAvatar = false
+    @State private var showTopics = false
+    @State private var scrollOffset: CGFloat = 0
+    @Environment(AppRouter.self) private var router
     @State private var showFriendList = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                hero
-                grid
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 22) {
+                    Color.clear.frame(height: 0).id("profileTop")
+                    hero
+                    grid
+                }
+                .padding(.bottom, 40)
             }
-            .padding(.bottom, 40)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, value in
+                scrollOffset = value
+            }
+            .onChange(of: router.reselectCount[.account] ?? 0) {
+                guard isMe else { return }
+                if scrollOffset > 4 {
+                    withAnimation(.smooth) { proxy.scrollTo("profileTop", anchor: .top) }
+                } else {
+                    Task { await reload() }
+                }
+            }
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .top)
@@ -70,12 +89,15 @@ struct ProfileView: View {
                 }
             }
         }
-        .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId) }
+        .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId, initialQuote: $0.quote) }
         .refreshable { await reload() }
         .task(id: uid) {
             if !isMe { await users.load(uid, force: true) }
             if posts.isEmpty { await reload() }
+            // 削除済みの投稿を数えないよう、自分の投稿数は実数で直す
+            if isMe { await PostService.recountMyPosts(uid: uid) }
         }
+        .sheet(isPresented: $showTopics) { TopicsSheet(mode: .today) }
         .onChange(of: session.feedVersion) {
             if isMe { Task { await reload() } }
         }
@@ -124,7 +146,16 @@ struct ProfileView: View {
                             .font(.title.weight(.heavy))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
+                        if user?.privateAccount == true {
+                            Image(systemName: "lock.fill")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("非公開アカウント")
+                        }
                         StreakLabel(count: currentStreak)
+                        if isMe {
+                            CoinLabel(count: user?.coins ?? 0)
+                        }
                     }
                     Text("@\(user?.handle ?? "")")
                         .font(.subheadline)
@@ -280,6 +311,17 @@ struct ProfileView: View {
     // MARK: - Today
 
     private var todayProgress: some View {
+        Button {
+            showTopics = true
+        } label: {
+            todayProgressContent
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("今日のトピックを開く")
+    }
+
+    private var todayProgressContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("今日のトピック")
@@ -338,7 +380,19 @@ struct ProfileView: View {
             Text("投稿")
                 .font(.headline)
                 .padding(.horizontal, 20)
-            if posts.isEmpty && reachedEnd {
+            if lockedForMe {
+                VStack(spacing: 8) {
+                    Image(systemName: "lock.fill")
+                        .font(.title2)
+                    Text("非公開アカウントです")
+                        .font(.subheadline.weight(.semibold))
+                    Text("友だちになると投稿を見られます。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+            } else if posts.isEmpty && reachedEnd {
                 Text(isMe ? "まだ投稿がありません。カメラからトピックを撮影してみましょう。" : "まだ投稿がありません。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -382,12 +436,22 @@ struct ProfileView: View {
         await loadMore()
     }
 
+    /// 非公開アカウントで、自分が友だちでない
+    private var lockedForMe: Bool {
+        !isMe && (user?.privateAccount ?? false) && !session.friends.contains(uid)
+    }
+
     private func loadMore() async {
-        guard !loading, !reachedEnd, !uid.isEmpty else { return }
+        guard !loading, !reachedEnd, !uid.isEmpty, let viewer = session.uid else { return }
+        if lockedForMe {
+            posts = []
+            reachedEnd = true
+            return
+        }
         loading = true
         defer { loading = false }
         do {
-            let (page, last) = try await PostService.userPosts(uid, after: lastDoc)
+            let (page, last) = try await PostService.userPosts(uid, viewer: viewer, isFriend: session.friends.contains(uid), after: lastDoc)
             posts += page
             lastDoc = last ?? lastDoc
             if page.count < 12 { reachedEnd = true }
@@ -507,5 +571,25 @@ struct AvatarFullscreen: View {
             }
         }
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// 所持コインのラベル
+struct CoinLabel: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "dollarsign.circle.fill")
+                .foregroundStyle(.yellow, .orange)
+            Text("\(count)")
+                .monospacedDigit()
+        }
+        .font(.subheadline.weight(.bold))
+        .foregroundStyle(.yellow)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Color.yellow.opacity(0.2), in: Capsule())
+        .accessibilityLabel("コイン \(count) 枚")
     }
 }

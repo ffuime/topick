@@ -3,6 +3,8 @@ import FirebaseFirestore
 
 struct ChatRoute: Hashable {
     let otherId: String
+    /// 引用して返信する文 (自分の投稿へのコメントなど)
+    var quote: String? = nil
 }
 
 struct MessagesView: View {
@@ -55,7 +57,7 @@ struct MessagesView: View {
                 }
             }
             .navigationDestination(for: ChatRoute.self) { route in
-                ChatView(otherId: route.otherId)
+                ChatView(otherId: route.otherId, initialQuote: route.quote)
             }
             .navigationDestination(for: UserRoute.self) { route in
                 ProfileView(uid: route.id)
@@ -235,8 +237,11 @@ struct ChatView: View {
     @Environment(SessionStore.self) private var session
     @Environment(UserCache.self) private var users
     let otherId: String
+    var initialQuote: String? = nil
 
     @State private var store = ChatStore()
+    @State private var quote: String?
+    @State private var quoteApplied = false
     @State private var text = ""
     @State private var replyTo: ChatMessage?
     @State private var sending = false
@@ -343,7 +348,14 @@ struct ChatView: View {
                 react(message, emoji: emoji)
             }
         }
+        // メッセージ画面はタブバーの上に重なるように (タブバーは隠す)
+        .toolbar(.hidden, for: .tabBar)
         .task {
+            if !quoteApplied {
+                quoteApplied = true
+                quote = initialQuote
+                if initialQuote != nil { focused = true }
+            }
             store.start(cid: cid)
             await ChatService.markRead(cid: cid, me: session.uid ?? "")
         }
@@ -352,6 +364,30 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
+            if let quote, replyTo == nil {
+                HStack(spacing: 8) {
+                    Rectangle().fill(Color.brand).frame(width: 3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("コメントに返信")
+                            .font(.caption.weight(.semibold))
+                        Text(quote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation(.snappy) { self.quote = nil }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(height: 34)
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let replyTo {
                 HStack(spacing: 8) {
                     Rectangle().fill(Color.brand).frame(width: 3)
@@ -406,12 +442,16 @@ struct ChatView: View {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
         let reply = replyTo
+        let quoted = reply == nil ? quote : nil
         text = ""
-        withAnimation(.snappy) { replyTo = nil }
+        withAnimation(.snappy) {
+            replyTo = nil
+            quote = nil
+        }
         sending = true
         Task {
             do {
-                try await ChatService.send(from: uid, to: otherId, text: body, replyTo: reply)
+                try await ChatService.send(from: uid, to: otherId, text: body, replyTo: reply, quote: quoted)
             } catch {
                 text = body
             }

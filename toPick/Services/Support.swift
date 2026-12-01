@@ -28,6 +28,24 @@ enum DayClock {
         return f.string(from: target)
     }
 
+    private static var tokyoISO: Calendar {
+        var cal = Calendar(identifier: .iso8601)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        return cal
+    }
+
+    /// 週間チャレンジのID (ISO週・月曜5:00切り替え) 例: w-2026-49
+    static func weekId(_ now: Date = .now) -> String {
+        let shifted = now.addingTimeInterval(-5 * 3600)
+        let c = tokyoISO.dateComponents([.yearForWeekOfYear, .weekOfYear], from: shifted)
+        return String(format: "w-%04d-%02d", c.yearForWeekOfYear ?? 0, c.weekOfYear ?? 0)
+    }
+
+    /// 月間チャレンジのID 例: m-2026-12
+    static func monthId(_ now: Date = .now) -> String {
+        "m-" + String(topicDate(now).prefix(7))
+    }
+
     static func relative(_ date: Date) -> String {
         let s = Date.now.timeIntervalSince(date)
         if s < 60 { return "たった今" }

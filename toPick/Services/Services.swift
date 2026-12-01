@@ -7,14 +7,17 @@ import FirebaseFirestore
 enum PostService {
     static let reactionEmojis = ["❤️", "😂", "😮", "🔥", "👏", "🥹", "😍", "🤣", "😭", "🙌", "👍", "💯", "✨", "🎉", "😳", "🤔", "🥺", "😎", "🙏", "💖", "🤩", "😆", "🫶", "👀"]
 
+    /// 投稿して、もらえたコインの枚数を返す
+    @discardableResult
     static func create(
         image: UIImage,
         topic: Topic?,
         showTag: Bool,
         caption: String,
         withIds: [String],
+        visibility: PostVisibility,
         me: AppUser
-    ) async throws {
+    ) async throws -> Int {
         let uid = me.uid
         let jpeg = try ImageCodec.postJPEG(image)
         let today = DayClock.topicDate()
@@ -31,7 +34,9 @@ enum PostService {
             date: today,
             createdAt: .now,
             reactions: [:],
-            commentCount: 0
+            commentCount: 0,
+            visibility: visibility.rawValue,
+            allowedIds: Array(Set([uid] + me.friends))
         )
         let ref = FS.posts.document()
         let batch = FS.db.batch()
@@ -47,13 +52,26 @@ enum PostService {
             streak = 1
         }
         var done = me.doneTopicIds.filter { $0.hasPrefix(today) }
-        if let tid = topic?.id, !done.contains(tid) { done.append(tid) }
-        batch.updateData([
+        var coins = 0
+        var userUpdate: [String: Any] = [
             "postCount": FieldValue.increment(Int64(1)),
             "streak": max(streak, 1),
             "lastPostDate": today,
-            "doneTopicIds": done,
-        ], forDocument: FS.users.document(uid))
+        ]
+        if let topic {
+            if topic.level == .challenge {
+                // チャレンジは撮った枚数を数え、1枚ごとにコイン
+                coins = Difficulty.challenge.coinReward
+                userUpdate["challengeCounts.\(topic.id)"] = FieldValue.increment(Int64(1))
+            } else if !done.contains(topic.id) {
+                // 日替わりのお題は、はじめてクリアした時だけコイン
+                coins = topic.level.coinReward
+                done.append(topic.id)
+            }
+        }
+        userUpdate["doneTopicIds"] = done
+        if coins > 0 { userUpdate["coins"] = FieldValue.increment(Int64(coins)) }
+        batch.updateData(userUpdate, forDocument: FS.users.document(uid))
         try await batch.commit()
 
         for friend in withIds {
@@ -62,6 +80,11 @@ enum PostService {
                 text: "あなたを「一緒にいた人」に追加しました"
             )
         }
+        return coins
+    }
+
+    static func setVisibility(postId: String, _ visibility: PostVisibility) async throws {
+        try await FS.posts.document(postId).updateData(["visibility": visibility.rawValue])
     }
 
     static func react(postId: String, authorId: String, uid: String, emoji: String?) async {
@@ -82,8 +105,18 @@ enum PostService {
         ])
     }
 
-    static func delete(postId: String) async throws {
-        try await FS.posts.document(postId).delete()
+    static func delete(postId: String, authorId: String) async throws {
+        let batch = FS.db.batch()
+        batch.deleteDocument(FS.posts.document(postId))
+        batch.updateData(["postCount": FieldValue.increment(Int64(-1))], forDocument: FS.users.document(authorId))
+        try await batch.commit()
+    }
+
+    /// 実際に残っている投稿数を数え直す (削除済みを含めないため)
+    static func recountMyPosts(uid: String) async {
+        guard let snap = try? await FS.posts.whereField("authorId", isEqualTo: uid).count.getAggregation(source: .server) else { return }
+        let count = snap.count.intValue
+        try? await FS.users.document(uid).updateData(["postCount": count])
     }
 
     static func fetch(_ id: String) async -> Post? {
@@ -110,9 +143,15 @@ enum PostService {
         return saved
     }
 
-    static func userPosts(_ uid: String, after: DocumentSnapshot?, limit: Int = 12) async throws -> ([Post], DocumentSnapshot?) {
+    /// プロフィールの投稿一覧。見られる範囲 (自分 / 友だち / 公開のみ) で絞る
+    static func userPosts(_ uid: String, viewer: String, isFriend: Bool, after: DocumentSnapshot?, limit: Int = 12) async throws -> ([Post], DocumentSnapshot?) {
         var q: Query = FS.posts.whereField("authorId", isEqualTo: uid)
-            .order(by: "createdAt", descending: true)
+        if uid != viewer {
+            q = isFriend
+                ? q.whereField("allowedIds", arrayContains: viewer)
+                : q.whereField("visibility", isEqualTo: PostVisibility.public.rawValue)
+        }
+        q = q.order(by: "createdAt", descending: true)
             .limit(to: limit)
         if let after { q = q.start(afterDocument: after) }
         let snap = try await q.getDocuments()
@@ -200,6 +239,7 @@ enum ChatService {
         to other: String,
         text: String,
         replyTo: ChatMessage? = nil,
+        quote: String? = nil,
         post: Post? = nil
     ) async throws {
         let cid = conversationId(me, other)
@@ -216,7 +256,7 @@ enum ChatService {
             text: text,
             createdAt: .now,
             replyToId: replyTo?.id,
-            replyPreview: replyTo.map { preview(of: $0) },
+            replyPreview: replyTo.map { preview(of: $0) } ?? quote,
             postId: post?.id,
             postTopic: post?.topicTitle,
             postThumb: thumb

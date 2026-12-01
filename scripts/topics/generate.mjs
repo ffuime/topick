@@ -91,7 +91,72 @@ function build(date) {
   };
 }
 
+// ---- 週間・月間チャレンジ ----
+function isoWeek(dateStr) {
+  const d = new Date(dateStr + "T00:00:00Z");
+  const day = (d.getUTCDay() + 6) % 7; // 月曜 = 0
+  d.setUTCDate(d.getUTCDate() - day + 3); // その週の木曜
+  const year = d.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const week = 1 + Math.round(((d - jan4) / 86400000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+  return { year, week };
+}
+
+function weekRange(dateStr) {
+  const d = new Date(dateStr + "T00:00:00Z");
+  const day = (d.getUTCDay() + 6) % 7;
+  const start = new Date(d.getTime() - day * 86400000);
+  const end = new Date(start.getTime() + 6 * 86400000);
+  return [start.toISOString().slice(0, 10), end.toISOString().slice(0, 10)];
+}
+
+function monthRange(dateStr) {
+  const [y, m] = dateStr.split("-").map(Number);
+  const start = `${y}-${String(m).padStart(2, "0")}-01`;
+  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  return [start, end];
+}
+
+async function ensureChallenge(id, kind, index, range, salt) {
+  const ref = db.collection("challenges").doc(id);
+  const snap = await ref.get();
+  if (snap.exists && !FORCE) return;
+  const item = pick(pool.challenge, index, salt);
+  await ref.set({ id, kind, title: item.title, hint: item.hint ?? "", startDate: range[0], endDate: range[1] });
+  console.log(`${id}: ${item.title}`);
+}
+
+async function ensureChallenges() {
+  for (const offset of [0, 7]) {
+    const date = topicDate(offset);
+    const { year, week } = isoWeek(date);
+    const id = `w-${year}-${String(week).padStart(2, "0")}`;
+    await ensureChallenge(id, "week", year * 53 + week, weekRange(date), 5);
+  }
+  for (const offset of [0, 31]) {
+    const date = topicDate(offset);
+    const [y, m] = date.split("-").map(Number);
+    const id = `m-${y}-${String(m).padStart(2, "0")}`;
+    await ensureChallenge(id, "month", y * 12 + m, monthRange(date), 6);
+  }
+}
+
+// ---- 古い投稿に公開範囲を付ける (公開範囲の導入前の投稿は「公開」扱い) ----
+async function migratePosts() {
+  const snap = await db.collection("posts").select("authorId", "visibility").get();
+  let n = 0;
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (data.visibility) continue;
+    await doc.ref.update({ visibility: "public", allowedIds: [data.authorId] });
+    n++;
+  }
+  if (n) console.log(`migrated ${n} posts`);
+}
+
 try {
+  await ensureChallenges();
+  await migratePosts();
   for (let d = 0; d <= DAYS_AHEAD; d++) {
     const date = topicDate(d);
     const ref = db.collection("topics").doc(date);
