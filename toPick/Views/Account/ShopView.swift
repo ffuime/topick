@@ -11,9 +11,55 @@ struct ShopView: View {
     @State private var working = false
 
     private var me: AppUser? { session.me }
+
+    /// 目次: 各見出しの画面上の位置 (今いる項目を強調するため)
+    @State private var headerY: [ShopSection: CGFloat] = [:]
+    @State private var tocBottom: CGFloat = 0
+
+    private var currentSection: ShopSection {
+        // 目次のすぐ下より上に来た見出しのうち、最後のもの
+        let passed = ShopSection.allCases.filter { (headerY[$0] ?? .infinity) <= tocBottom + 24 }
+        return passed.last ?? .items
+    }
+
+    private func toc(_ proxy: ScrollViewProxy) -> some View {
+        ScrollViewReader { chips in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(ShopSection.allCases) { sec in
+                        let active = sec == currentSection
+                        Button {
+                            Haptics.tap()
+                            withAnimation(.smooth) { proxy.scrollTo(sec, anchor: .top) }
+                        } label: {
+                            Label(sec.title, systemImage: sec.symbol)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(active ? Color.white : Color.primary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(active ? Color.brand : Color(.secondarySystemFill), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .id(sec)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .animation(.snappy, value: currentSection)
+            }
+            .scrollIndicators(.hidden)
+            .background(.bar)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { tocBottom = $0 }
+            .onChange(of: currentSection) { _, sec in
+                withAnimation(.smooth) { chips.scrollTo(sec, anchor: .center) }
+            }
+        }
+    }
     private var coins: Int { me?.coins ?? 0 }
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
             if embedded {
                 Section {
@@ -77,7 +123,9 @@ struct ShopView: View {
                 }
             } header: {
                 Text("アイテム")
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.items] = $0 }
             }
+            .id(ShopSection.items)
 
             Section {
                 ForEach(TagStyle.allCases) { style in
@@ -104,9 +152,11 @@ struct ShopView: View {
                 }
             } header: {
                 Text("#タグのデザイン")
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.tags] = $0 }
             } footer: {
                 Text("これから投稿する写真のタグに使われます。")
             }
+            .id(ShopSection.tags)
 
             Section {
                 HStack(spacing: 14) {
@@ -136,7 +186,9 @@ struct ShopView: View {
                 }
             } header: {
                 Text("プロフィールの枠")
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.frames] = $0 }
             }
+            .id(ShopSection.frames)
 
             Section {
                 ForEach(SuperReaction.allCases) { kind in
@@ -163,9 +215,11 @@ struct ShopView: View {
                 }
             } header: {
                 Text("スーパーリアクション")
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.reactions] = $0 }
             } footer: {
                 Text("投稿のリアクションで使えます。写真の上で大きく弾けます。")
             }
+            .id(ShopSection.reactions)
 
             Section {
                 let current = ProfileTheme.from(me?.backdrop)
@@ -207,9 +261,11 @@ struct ShopView: View {
                 }
             } header: {
                 Text("マイページの背景")
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.backdrops] = $0 }
             } footer: {
                 Text("あなたのページを開いた人にも、この背景で表示されます。「自分の写真」は投稿した写真から選べます。")
             }
+            .id(ShopSection.backdrops)
 
             Section {
                 ForEach(PhotoFilter.allCases.filter { $0 != .none }) { filter in
@@ -236,9 +292,13 @@ struct ShopView: View {
                 }
             } header: {
                 Text("撮影フィルター")
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.filters] = $0 }
             } footer: {
                 Text("撮影後の画面で選べます。")
             }
+            .id(ShopSection.filters)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { toc(proxy) }
         }
         .navigationTitle(embedded ? "コイン" : "ショップ")
         .navigationBarTitleDisplayMode(.inline)
@@ -352,5 +412,34 @@ struct ShopView: View {
         guard let uid = session.uid else { return }
         Haptics.tap()
         Task { try? await ShopService.equipFrame(frame, uid: uid) }
+    }
+}
+
+/// ショップの目次
+enum ShopSection: String, CaseIterable, Identifiable, Hashable {
+    case items, tags, frames, reactions, backdrops, filters
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .items: "アイテム"
+        case .tags: "タグ"
+        case .frames: "枠"
+        case .reactions: "リアクション"
+        case .backdrops: "背景"
+        case .filters: "フィルター"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .items: "flame.fill"
+        case .tags: "number"
+        case .frames: "circle.dashed"
+        case .reactions: "sparkles"
+        case .backdrops: "photo.fill"
+        case .filters: "camera.filters"
+        }
     }
 }

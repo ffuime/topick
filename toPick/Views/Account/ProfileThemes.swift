@@ -17,8 +17,8 @@ enum ProfileTheme: String, CaseIterable, Identifiable {
         case .ocean: "オーシャン"
         case .berry: "ベリー"
         case .photo: "自分の写真"
-        case .aurora: "オーロラ (動く)"
-        case .starry: "星空 (動く)"
+        case .aurora: "オーロラ (アニメーション)"
+        case .starry: "星空 (アニメーション)"
         }
     }
 
@@ -45,6 +45,9 @@ enum ProfileTheme: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 暗い背景 (外観モードに関係なく白文字)
+    var isDark: Bool { self == .photo || self == .aurora || self == .starry }
+
     static func from(_ raw: String?) -> ProfileTheme? { raw.flatMap(ProfileTheme.init(rawValue:)) }
 }
 
@@ -53,6 +56,7 @@ struct ProfileThemeView: View {
     let theme: ProfileTheme
     let user: AppUser?
     @State private var photo: UIImage?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         switch theme {
@@ -78,8 +82,9 @@ struct ProfileThemeView: View {
                 withAnimation(.smooth) { photo = img }
             }
         default:
+            // ライトモードは白を重ねて明るく (文字は黒)
             LinearGradient(colors: theme.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                .overlay(Color.black.opacity(0.18))
+                .overlay(scheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.5))
         }
     }
 }

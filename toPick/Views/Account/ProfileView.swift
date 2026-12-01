@@ -36,6 +36,11 @@ struct ProfileView: View {
     @State private var showQR = false
 
     private var isMe: Bool { uid == session.uid }
+    @Environment(\.colorScheme) private var scheme
+    /// 上部の文字色: 暗い背景テーマ (オーロラ・星空・写真) は白、それ以外は外観モードに合わせる
+    private var heroScheme: ColorScheme {
+        (ProfileTheme.from(user?.backdrop)?.isDark ?? false) ? .dark : scheme
+    }
     private var user: AppUser? { isMe ? session.me : users.users[uid] }
 
     @Namespace private var avatarNS
@@ -257,7 +262,7 @@ struct ProfileView: View {
                     }
                 }
             }
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, heroScheme)
 
             if isMe { todayProgress }
         }
@@ -586,6 +591,7 @@ struct StreakLabel: View {
 /// マイページ上部の背景: アイコンを暗くぼかし、下に向かって背景色へ溶かす
 struct ProfileBackdrop: View {
     let user: AppUser?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
@@ -597,9 +603,12 @@ struct ProfileBackdrop: View {
                     .resizable()
                     .scaledToFill()
                     .blur(radius: 46, opaque: true)
-                    .overlay(Color.black.opacity(0.45))
-            } else {
+                    // ライトモードは白く明るく (文字は黒)、ダークモードは暗く (文字は白)
+                    .overlay(scheme == .dark ? Color.black.opacity(0.45) : Color.white.opacity(0.55))
+            } else if scheme == .dark {
                 LinearGradient(colors: [Color(white: 0.28), Color(white: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else {
+                LinearGradient(colors: [Color(white: 0.93), Color(white: 0.85)], startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         }
         .clipped()

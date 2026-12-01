@@ -43,6 +43,8 @@ struct CameraScreen: View {
     @State private var fullPhotoWidth: CGFloat = 0
 
     enum ReviewStep { case edit, details }
+    /// トピックのチップの位置 (ここで始まった横スワイプは戻る操作にしない)
+    @State private var chipsFrame: CGRect = .zero
 
     private var inDetails: Bool { captured != nil && step == .details }
     /// 2段階目で写真を小さくした時の縮尺 (タグとキャプションも一緒に縮める)
@@ -136,6 +138,8 @@ struct CameraScreen: View {
             }
             Spacer(minLength: 0)
         }
+        .coordinateSpace(.named("camera"))
+        .simultaneousGesture(backSwipe)
         .safeAreaPadding(.top, 54)
         .safeAreaPadding(.bottom, 30)
         .overlay {
@@ -162,6 +166,7 @@ struct CameraScreen: View {
                 Image(systemName: inDetails ? "chevron.left" : "chevron.down")
                     .font(.system(size: 18, weight: .bold))
                     .frame(width: 44, height: 44)
+                    .contentShape(Circle())
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
@@ -366,49 +371,40 @@ struct CameraScreen: View {
                     .onTapGesture { finishCaption() }
             }
 
-            // キャプション
-            Group {
-                if editingCaption {
-                    TextField("キャプションを追加", text: $caption, axis: .vertical)
-                        .font(.system(size: 22, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(1...3)
-                        .focused($captionFocused)
-                        .submitLabel(.done)
-                        .padding(.horizontal, 36)
-                        .onChange(of: caption) { _, new in
-                            if new.contains("\n") {
-                                caption = new.replacingOccurrences(of: "\n", with: "")
-                                finishCaption()
-                            }
-                            if caption.count > 60 { caption = String(caption.prefix(60)) }
+            // キャプションを入力中
+            if editingCaption {
+                TextField("キャプションを追加", text: $caption, axis: .vertical)
+                    .font(.system(size: 22, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(1...3)
+                    .focused($captionFocused)
+                    .submitLabel(.done)
+                    .padding(.horizontal, 36)
+                    .offset(y: -40)
+                    .onChange(of: caption) { _, new in
+                        if new.contains("
+") {
+                            caption = new.replacingOccurrences(of: "
+", with: "")
+                            finishCaption()
                         }
-                } else if !caption.isEmpty {
-                    CaptionText(text: caption)
-                        .allowsHitTesting(false)
-                } else if step == .edit {
-                    Label("タップしてキャプション", systemImage: "character.cursor.ibeam")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.3), in: Capsule())
-                        .allowsHitTesting(false)
+                        if caption.count > 60 { caption = String(caption.prefix(60)) }
+                    }
+            } else {
+                // キャプションとタグは、撮影した時の写真の大きさで並べてから縮める
+                // (小さい枠で並べ直すとタグが「…」で省略されるため)
+                Group {
+                    if photoScale < 0.999 && fullPhotoWidth > 0 {
+                        decorations
+                            .frame(width: fullPhotoWidth, height: fullPhotoWidth * 4 / 3)
+                            .scaleEffect(photoScale)
+                            .frame(width: photoWidth, height: photoWidth * 4 / 3)
+                    } else {
+                        decorations
+                    }
                 }
-            }
-            .offset(y: editingCaption ? -40 : 56)
-            .scaleEffect(photoScale)
-
-            // タグ
-            if showTag, let topic = selectedTopic, !editingCaption {
-                TopicTag(title: topic.title, style: TagStyle.from(session.me?.tagStyle))
-                    .padding(.leading, 16)
-                    .padding(.bottom, 28)
-                    .padding(.trailing, 60)
-                    .scaleEffect(photoScale, anchor: .bottomLeading)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .allowsHitTesting(false)
+                .allowsHitTesting(false)
             }
 
             // 取り直す
@@ -419,13 +415,41 @@ struct CameraScreen: View {
                     Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .accessibilityLabel("取り直す")
+            }
+        }
+    }
+
+    /// 写真に重ねるキャプションとタグ (表示用)
+    private var decorations: some View {
+        ZStack {
+            Group {
+                if !caption.isEmpty {
+                    CaptionText(text: caption)
+                } else if step == .edit {
+                    Label("タップしてキャプション", systemImage: "character.cursor.ibeam")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.3), in: Capsule())
+                }
+            }
+            .offset(y: 56)
+
+            if showTag, let topic = selectedTopic {
+                TopicTag(title: topic.title, style: TagStyle.from(session.me?.tagStyle))
+                    .padding(.leading, 16)
+                    .padding(.bottom, 28)
+                    .padding(.trailing, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
     }
@@ -527,6 +551,7 @@ struct CameraScreen: View {
                     .padding(.horizontal, 16)
                 }
                 .scrollIndicators(.hidden)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("camera")) } action: { chipsFrame = $0 }
 
                 if selectedTopic != nil {
                     Toggle(isOn: $showTag.animation(.snappy)) {
@@ -729,6 +754,18 @@ struct CameraScreen: View {
     }
 
     /// 撮影後 (未投稿) に閉じる時は確認する
+    /// 2段階目で右へスワイプすると1段階目へ戻る
+    private var backSwipe: some Gesture {
+        DragGesture(minimumDistance: 24, coordinateSpace: .named("camera"))
+            .onEnded { v in
+                guard inDetails, !sending, !chipsFrame.contains(v.startLocation) else { return }
+                let dx = v.translation.width, dy = v.translation.height
+                guard dx > 70 || v.predictedEndTranslation.width > 220, abs(dx) > abs(dy) * 1.5 else { return }
+                Haptics.tap()
+                withAnimation(.smooth(duration: 0.35)) { step = .edit }
+            }
+    }
+
     private var needsDiscardConfirm: Bool { captured != nil && !sending }
 
     private func requestClose() {

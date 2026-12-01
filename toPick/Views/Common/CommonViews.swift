@@ -101,6 +101,7 @@ struct TopicTag: View {
             .foregroundStyle(style.foreground)
             .shadow(color: style.glow?.opacity(0.8) ?? .clear, radius: 6)
             .lineLimit(1)
+            .minimumScaleFactor(0.4)
             .padding(.horizontal, fontSize * 0.55)
             .padding(.vertical, fontSize * 0.28)
             .background(style.background, in: RoundedRectangle(cornerRadius: fontSize * style.cornerRatio, style: .continuous))
