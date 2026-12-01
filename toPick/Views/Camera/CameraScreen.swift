@@ -383,10 +383,8 @@ struct CameraScreen: View {
                     .padding(.horizontal, 36)
                     .offset(y: -40)
                     .onChange(of: caption) { _, new in
-                        if new.contains("
-") {
-                            caption = new.replacingOccurrences(of: "
-", with: "")
+                        if new.contains("\n") {
+                            caption = new.replacingOccurrences(of: "\n", with: "")
                             finishCaption()
                         }
                         if caption.count > 60 { caption = String(caption.prefix(60)) }
