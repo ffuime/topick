@@ -65,21 +65,6 @@ struct DifficultyBadge: View {
 
     var body: some View {
         let level = Difficulty(rawValue: difficulty) ?? .normal
-        if level == .extreme {
-            // +α は星ではなくチップで表示
-            Text("+α")
-                .font(.system(size: 10, weight: .heavy))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.brand, in: Capsule())
-                .accessibilityLabel("+α")
-        } else {
-            stars(level)
-        }
-    }
-
-    private func stars(_ level: Difficulty) -> some View {
         HStack(spacing: 1) {
             if level == .challenge {
                 Image(systemName: "trophy.fill")

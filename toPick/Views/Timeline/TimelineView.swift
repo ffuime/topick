@@ -72,19 +72,22 @@ struct TimelineView: View {
                     Button {
                         showTopics = true
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "doc.questionmark.fill")
-                            if session.extraUnlocked {
-                                Text("+α")
-                                    .font(.system(size: 11, weight: .heavy))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(Color.brand, in: Capsule())
-                                    .transition(.scale.combined(with: .opacity))
+                        // +α を獲得したら、通知の印と同じようにアイコンの右上へ
+                        Image(systemName: "doc.questionmark.fill")
+                            .overlay(alignment: .topTrailing) {
+                                if session.extraUnlocked {
+                                    Text("+α")
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(Color.brand, in: Capsule())
+                                        .fixedSize()
+                                        .offset(x: 12, y: -7)
+                                        .transition(.scale.combined(with: .opacity))
+                                }
                             }
-                        }
-                        .animation(.spring(response: 0.4, dampingFraction: 0.6), value: session.extraUnlocked)
+                            .animation(.spring(response: 0.4, dampingFraction: 0.6), value: session.extraUnlocked)
                     }
                     .accessibilityLabel(session.extraUnlocked ? "今日のトピック (+α 解放済み)" : "今日のトピック")
                 }
