@@ -246,7 +246,17 @@ enum ChatService {
     }
 
     static func markRead(cid: String, me: String) async {
-        try? await FS.conversations.document(cid).updateData(["unread.\(me)": 0])
+        try? await FS.conversations.document(cid).updateData([
+            "unread.\(me)": 0,
+            "readAt.\(me)": Timestamp(date: .now),
+        ])
+    }
+
+    static func react(cid: String, messageId: String, uid: String, emoji: String?) async {
+        let value: Any
+        if let emoji { value = emoji } else { value = FieldValue.delete() }
+        try? await FS.conversations.document(cid).collection("messages").document(messageId)
+            .updateData(["reactions.\(uid)": value])
     }
 
     static func hide(cid: String, me: String) async {

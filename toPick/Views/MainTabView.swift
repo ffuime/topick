@@ -1,12 +1,14 @@
 import SwiftUI
 
-enum AppTab: Hashable {
+enum AppTab: String, Hashable {
     case timeline, messages, account, camera
 }
 
 struct CameraRequest: Identifiable {
     let id = UUID()
     var topic: Topic?
+    /// 撮影画面が広がり始める位置 (画面に対する割合)
+    var origin: UnitPoint
 }
 
 @MainActor
@@ -14,16 +16,24 @@ struct CameraRequest: Identifiable {
 final class AppRouter {
     var cameraRequest: CameraRequest?
 
-    func openCamera(topic: Topic? = nil) {
-        cameraRequest = CameraRequest(topic: topic)
+    /// タブバーのカメラボタンの位置
+    static let tabCameraOrigin = UnitPoint(x: 0.88, y: 0.955)
+
+    func openCamera(topic: Topic? = nil, origin: UnitPoint = UnitPoint(x: 0.5, y: 0.5)) {
+        // 標準のスライドではなく、撮影画面側で円が広がるアニメーションをする
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            cameraRequest = CameraRequest(topic: topic, origin: origin)
+        }
     }
 }
 
 struct MainTabView: View {
     @Environment(SessionStore.self) private var session
-    @State private var selection: AppTab = .timeline
+    /// 最後に開いていたタブを保存
+    @AppStorage("lastTab") private var selection: AppTab = .timeline
     @State private var router = AppRouter()
-    @State private var showEmailLinkSheet = false
     @State private var showAccounts = false
     @State private var lastAccountTap: Date?
 
@@ -91,11 +101,11 @@ struct MainTabView: View {
         .onChange(of: selection) { old, new in
             if new == .camera {
                 selection = old == .camera ? .timeline : old
-                router.openCamera()
+                router.openCamera(origin: AppRouter.tabCameraOrigin)
             }
         }
         .fullScreenCover(item: $router.cameraRequest) { request in
-            CameraScreen(initialTopic: request.topic)
+            CameraScreen(initialTopic: request.topic, origin: request.origin)
                 .presentationBackground(.clear)
         }
         .background {
@@ -104,12 +114,6 @@ struct MainTabView: View {
         }
         .sheet(isPresented: $showAccounts) {
             AccountSwitcherSheet()
-        }
-        .sheet(isPresented: $showEmailLinkSheet) {
-            EmailLinkView(initialLink: session.pendingEmailLink ?? "")
-        }
-        .onChange(of: session.pendingEmailLink) { _, link in
-            if link != nil { showEmailLinkSheet = true }
         }
         .environment(router)
     }

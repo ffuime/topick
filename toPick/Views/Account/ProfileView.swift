@@ -32,6 +32,7 @@ struct ProfileView: View {
 
     @Namespace private var avatarNS
     @State private var showAvatar = false
+    @State private var showFriendList = false
 
     var body: some View {
         ScrollView {
@@ -42,6 +43,8 @@ struct ProfileView: View {
             .padding(.bottom, 40)
         }
         .scrollIndicators(.hidden)
+        .scrollEdgeEffectHidden(true, for: .top)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -78,12 +81,13 @@ struct ProfileView: View {
         }
         .sheet(isPresented: $showEdit) { EditProfileView() }
         .sheet(isPresented: $showFriends) { FriendsView() }
+        .sheet(isPresented: $showFriendList) { FriendsView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $showAvatar) {
             AvatarFullscreen(user: user)
                 .navigationTransition(.zoom(sourceID: "avatar-\(uid)", in: avatarNS))
         }
-        .confirmationDialog("友だちを解除しますか？", isPresented: $confirmUnfriend, titleVisibility: .visible) {
+        .alert("友だちを解除しますか？", isPresented: $confirmUnfriend) {
             Button("解除", role: .destructive) {
                 guard let me = session.uid else { return }
                 Task {
@@ -91,6 +95,7 @@ struct ProfileView: View {
                     await users.load(uid, force: true)
                 }
             }
+            Button("キャンセル", role: .cancel) {}
         }
     }
 
@@ -131,13 +136,20 @@ struct ProfileView: View {
                     }
                 }
 
-                HStack(alignment: .center, spacing: 12) {
-                    HStack(spacing: 14) {
-                        statText("投稿", user?.postCount ?? 0)
-                        statText("友だち", user?.friends.count ?? 0)
+                // 横に収まらない時はボタンを次の行へ
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        stats
+                        Spacer(minLength: 8)
+                        actionButtons
                     }
-                    Spacer(minLength: 8)
-                    actionButtons
+                    VStack(alignment: .leading, spacing: 12) {
+                        stats
+                        HStack {
+                            Spacer(minLength: 0)
+                            actionButtons
+                        }
+                    }
                 }
             }
             .environment(\.colorScheme, .dark)
@@ -145,13 +157,33 @@ struct ProfileView: View {
             if isMe { todayProgress }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .frame(maxWidth: .infinity, minHeight: 360, alignment: .bottomLeading)
+        .padding(.top, 28)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(alignment: .top) {
+            // どれだけ下へ引っぱっても端が見えないよう、上へ大きくはみ出させる
             ProfileBackdrop(user: user)
-                .padding(.top, -320)
+                .padding(.top, -1600)
                 .allowsHitTesting(false)
         }
+    }
+
+    private var stats: some View {
+        HStack(spacing: 14) {
+            statText("投稿", user?.postCount ?? 0)
+            if isMe {
+                Button {
+                    showFriendList = true
+                } label: {
+                    statText("友だち", user?.friends.count ?? 0)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("友だちの一覧を開く")
+            } else {
+                statText("友だち", user?.friends.count ?? 0)
+            }
+        }
+        .fixedSize()
     }
 
     /// 前日以前に途切れていたら 0 とみなす
@@ -189,6 +221,8 @@ struct ProfileView: View {
                 .buttonStyle(.glass)
             }
             .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
         } else if let me = session.uid {
             let isFriend = session.friends.contains(uid)
             let sent = session.outgoingRequests.contains { $0.to == uid }
@@ -222,6 +256,7 @@ struct ProfileView: View {
                     .buttonStyle(.glass)
                 } else {
                     Button {
+                        Haptics.success()
                         Task { try? await FriendService.sendRequest(from: me, to: uid) }
                     } label: {
                         Label("申請", systemImage: "person.badge.plus")
@@ -235,6 +270,10 @@ struct ProfileView: View {
                 .accessibilityLabel("共有")
             }
             .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .animation(.spring(response: 0.45, dampingFraction: 0.6), value: session.outgoingRequests.contains { $0.to == uid })
+            .animation(.spring(response: 0.45, dampingFraction: 0.6), value: session.friends.contains(uid))
         }
     }
 

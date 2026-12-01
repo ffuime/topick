@@ -15,6 +15,8 @@ enum FirebaseBootstrap {
 @main
 struct TopickApp: App {
     @State private var session = SessionStore()
+    /// 0: システム / 1: ライト / 2: ダーク
+    @AppStorage("appearance") private var appearance = 0
 
     init() {
         FirebaseBootstrap.configure()
@@ -25,6 +27,7 @@ struct TopickApp: App {
             RootView()
                 .environment(session)
                 .environment(UserCache.shared)
+                .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
                 .onOpenURL { url in
                     session.receivedURL(url)
                 }

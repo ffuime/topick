@@ -10,6 +10,7 @@ struct MessagesView: View {
     @Environment(UserCache.self) private var users
     @State private var path = NavigationPath()
     @State private var showNew = false
+    @State private var hideTarget: Conversation?
 
     private var visible: [Conversation] {
         guard let uid = session.uid else { return [] }
@@ -21,13 +22,16 @@ struct MessagesView: View {
         NavigationStack(path: $path) {
             Group {
                 if visible.isEmpty {
-                    ContentUnavailableView {
-                        Label("メッセージはありません", systemImage: "paperplane")
-                    } description: {
-                        Text("投稿の紙飛行機ボタンから、友だちに写真を送ってみましょう")
-                    } actions: {
-                        Button("新規メッセージ") { showNew = true }
-                            .buttonStyle(.glass)
+                    ScrollView {
+                        ContentUnavailableView {
+                            Label("メッセージはありません", systemImage: "paperplane")
+                        } description: {
+                            Text("投稿の紙飛行機ボタンから、友だちに写真を送ってみましょう")
+                        } actions: {
+                            Button("新規メッセージ") { showNew = true }
+                                .buttonStyle(.glass)
+                        }
+                        .padding(.top, 80)
                     }
                 } else {
                     List {
@@ -38,6 +42,7 @@ struct MessagesView: View {
                     .listStyle(.plain)
                 }
             }
+            .refreshable { await refresh() }
             .navigationTitle("メッセージ")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -64,10 +69,31 @@ struct MessagesView: View {
                     path.append(ChatRoute(otherId: friend))
                 }
             }
+            .alert(
+                "リストから削除しますか？",
+                isPresented: Binding(get: { hideTarget != nil }, set: { if !$0 { hideTarget = nil } })
+            ) {
+                Button("削除", role: .destructive) {
+                    if let id = hideTarget?.id, let uid = session.uid {
+                        Task { await ChatService.hide(cid: id, me: uid) }
+                    }
+                    hideTarget = nil
+                }
+                Button("キャンセル", role: .cancel) { hideTarget = nil }
+            } message: {
+                Text("メッセージの内容は削除されません。新しいメッセージが届くと、また表示されます。")
+            }
         }
         .task(id: session.conversations.count) {
             guard let uid = session.uid else { return }
             await users.load(session.conversations.map { $0.other(than: uid) })
+        }
+    }
+
+    private func refresh() async {
+        guard let uid = session.uid else { return }
+        for id in session.conversations.map({ $0.other(than: uid) }) {
+            await users.load(id, force: true)
         }
     }
 
@@ -109,21 +135,22 @@ struct MessagesView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
-                                .background(.blue, in: Capsule())
+                                .background(Color.brand, in: Capsule())
                         }
                     }
                 }
             }
             .padding(.vertical, 4)
         }
+        // ラベルなしのアイコンだけ。引ききるとアイコンが端に寄る
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button {
-                guard let id = conv.id else { return }
-                Task { await ChatService.hide(cid: id, me: uid) }
+                hideTarget = conv
             } label: {
-                Label("リストから削除", systemImage: "minus.circle.fill")
+                Image(systemName: "minus.circle.fill")
             }
             .tint(.red)
+            .accessibilityLabel("リストから削除")
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if unread > 0 {
@@ -131,17 +158,19 @@ struct MessagesView: View {
                     guard let id = conv.id else { return }
                     Task { await ChatService.markRead(cid: id, me: uid) }
                 } label: {
-                    Label("既読にする", systemImage: "envelope.open.fill")
+                    Image(systemName: "envelope.open.fill")
                 }
                 .tint(.blue)
+                .accessibilityLabel("既読にする")
             }
             Button {
                 guard let id = conv.id else { return }
                 Task { await ChatService.setPinned(cid: id, me: uid, pinned: !pinned) }
             } label: {
-                Label(pinned ? "固定を解除" : "固定", systemImage: pinned ? "pin.slash.fill" : "pin.fill")
+                Image(systemName: pinned ? "pin.slash.fill" : "pin.fill")
             }
             .tint(.orange)
+            .accessibilityLabel(pinned ? "固定を解除" : "固定")
         }
     }
 }
@@ -211,9 +240,21 @@ struct ChatView: View {
     @State private var text = ""
     @State private var replyTo: ChatMessage?
     @State private var sending = false
+    @State private var openPostId: String?
+    @State private var reactingTo: ChatMessage?
     @FocusState private var focused: Bool
 
     private var cid: String { ChatService.conversationId(session.uid ?? "", otherId) }
+
+    private var conversation: Conversation? {
+        session.conversations.first { $0.id == cid }
+    }
+
+    /// 相手が既読にした自分の最後のメッセージ
+    private var lastReadMineId: String? {
+        guard let uid = session.uid, let readAt = conversation?.readAt?[otherId] else { return nil }
+        return store.messages.last { $0.senderId == uid && $0.createdAt <= readAt }?.id
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -243,13 +284,18 @@ struct ChatView: View {
                         MessageRow(
                             message: message,
                             mine: mine,
+                            myId: session.uid ?? "",
                             showAvatar: !mine && next?.senderId != message.senderId,
+                            showRead: mine && message.id != nil && message.id == lastReadMineId,
                             onReply: { reply(to: message) },
                             onTapReply: {
                                 if let rid = message.replyToId {
                                     withAnimation { proxy.scrollTo(rid, anchor: .center) }
                                 }
-                            }
+                            },
+                            onOpenPost: { openPostId = $0 },
+                            onReact: { emoji in react(message, emoji: emoji) },
+                            onMoreReactions: { reactingTo = message }
                         )
                         .id(message.id)
                         .padding(.top, prev?.senderId == message.senderId ? 0 : 6)
@@ -260,6 +306,10 @@ struct ChatView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
+            .refreshable {
+                store.start(cid: cid)
+                try? await Task.sleep(for: .milliseconds(400))
+            }
             .onChange(of: store.messages.count) {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                 Task { await ChatService.markRead(cid: cid, me: session.uid ?? "") }
@@ -284,7 +334,15 @@ struct ChatView: View {
                 .buttonStyle(.plain)
             }
         }
-        .toolbar(.hidden, for: .tabBar)
+        .navigationDestination(item: $openPostId) { id in
+            PostDetailView(postId: id)
+        }
+        .sheet(item: $reactingTo) { message in
+            ReactionSheet(reactions: message.reactions ?? [:], current: message.reactions?[session.uid ?? ""]) { emoji in
+                reactingTo = nil
+                react(message, emoji: emoji)
+            }
+        }
         .task {
             store.start(cid: cid)
             await ChatService.markRead(cid: cid, me: session.uid ?? "")
@@ -296,7 +354,7 @@ struct ChatView: View {
         VStack(spacing: 6) {
             if let replyTo {
                 HStack(spacing: 8) {
-                    Rectangle().fill(Color.accentColor).frame(width: 3)
+                    Rectangle().fill(Color.brand).frame(width: 3)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(replyTo.senderId == session.uid ? "自分に返信" : "\(users.users[replyTo.senderId]?.displayName ?? "")に返信")
                             .font(.caption.weight(.semibold))
@@ -331,6 +389,18 @@ struct ChatView: View {
         focused = true
     }
 
+    private func react(_ message: ChatMessage, emoji: String?) {
+        guard let uid = session.uid, let mid = message.id else { return }
+        if let i = store.messages.firstIndex(where: { $0.id == mid }) {
+            withAnimation(.bouncy) {
+                var r = store.messages[i].reactions ?? [:]
+                if let emoji { r[uid] = emoji } else { r.removeValue(forKey: uid) }
+                store.messages[i].reactions = r
+            }
+        }
+        Task { await ChatService.react(cid: cid, messageId: mid, uid: uid, emoji: emoji) }
+    }
+
     private func send() {
         guard let uid = session.uid else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -350,17 +420,27 @@ struct ChatView: View {
     }
 }
 
-/// メッセージの吹き出し。右スワイプで返信
+/// メッセージの吹き出し。自分・相手どちらも左スワイプで返信
 struct MessageRow: View {
     let message: ChatMessage
     let mine: Bool
+    let myId: String
     let showAvatar: Bool
+    let showRead: Bool
     let onReply: () -> Void
     let onTapReply: () -> Void
+    let onOpenPost: (String) -> Void
+    let onReact: (String?) -> Void
+    let onMoreReactions: () -> Void
 
     @State private var offset: CGFloat = 0
     @State private var triggered = false
-    private let threshold: CGFloat = 56
+    /// スワイプ直後のタップ (指を離した時) で投稿が開かないようにする
+    @State private var lastSwipeEnd = Date.distantPast
+    @State private var swiping = false
+    private let threshold: CGFloat = 60
+
+    private var quickEmojis: [String] { ["❤️", "😂", "😮", "😭", "👍"] }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
@@ -395,51 +475,127 @@ struct MessageRow: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let postId = message.postId {
-                    NavigationLink(value: PostRoute(id: postId)) {
-                        AttachedPostView(message: message)
+                bubbleContent
+                    .contextMenu {
+                        ControlGroup {
+                            ForEach(quickEmojis, id: \.self) { emoji in
+                                Button(emoji) { onReact(message.reactions?[myId] == emoji ? nil : emoji) }
+                            }
+                        }
+                        .controlGroupStyle(.compactMenu)
+                        Button {
+                            onMoreReactions()
+                        } label: {
+                            Label("ほかの絵文字でリアクション", systemImage: "face.smiling")
+                        }
+                        Button {
+                            onReply()
+                        } label: {
+                            Label("返信", systemImage: "arrowshape.turn.up.left")
+                        }
+                        if !message.text.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = message.text
+                            } label: {
+                                Label("コピー", systemImage: "doc.on.doc")
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                if let reactions = message.reactions, !reactions.isEmpty {
+                    reactionChips(reactions)
                 }
-                if !message.text.isEmpty {
-                    Text(message.text)
-                        .font(.body)
-                        .foregroundStyle(mine ? .white : .primary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(mine ? Color.blue : Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .textSelection(.enabled)
+                if showRead {
+                    Text("既読")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
                 }
             }
             if !mine { Spacer(minLength: 56) }
         }
         .offset(x: offset)
-        .background(alignment: .leading) {
+        .overlay(alignment: .trailing) {
+            // 引くほど大きくなる返信アイコン
+            let progress = min(-offset / threshold, 1)
             Image(systemName: "arrowshape.turn.up.left.circle.fill")
-                .font(.title2)
-                .foregroundStyle(triggered ? Color.accentColor : .secondary)
-                .opacity(Double(min(offset / threshold, 1)))
-                .scaleEffect(triggered ? 1.1 : 0.8)
-                .padding(.leading, 4)
+                .font(.system(size: 26))
+                .foregroundStyle(triggered ? Color.brand : Color.secondary)
+                .scaleEffect(0.3 + progress * 0.9)
+                .opacity(Double(progress))
+                .padding(.trailing, 6)
+                .allowsHitTesting(false)
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 14)
                 .onChanged { value in
                     let dx = value.translation.width
-                    guard dx > 0, abs(dx) > abs(value.translation.height) * 1.4 else { return }
-                    offset = min(dx * 0.6, threshold + 24)
-                    let now = offset >= threshold
+                    guard swiping || (dx < 0 && abs(dx) > abs(value.translation.height) * 1.4) else { return }
+                    swiping = true
+                    offset = max(min(dx, 0) * 0.6, -(threshold + 28))
+                    let now = -offset >= threshold
                     if now != triggered {
                         triggered = now
                         if now { Haptics.tap() }
                     }
                 }
                 .onEnded { _ in
+                    if swiping { lastSwipeEnd = .now }
                     if triggered { onReply() }
                     triggered = false
+                    swiping = false
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { offset = 0 }
                 }
         )
+    }
+
+    @ViewBuilder
+    private var bubbleContent: some View {
+        VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+            if let postId = message.postId {
+                AttachedPostView(message: message)
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .onTapGesture {
+                        guard !swiping, Date.now.timeIntervalSince(lastSwipeEnd) > 0.4 else { return }
+                        onOpenPost(postId)
+                    }
+                    .accessibilityAddTraits(.isButton)
+            }
+            if !message.text.isEmpty {
+                Text(message.text)
+                    .font(.body)
+                    .foregroundStyle(mine ? .white : .primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(mine ? Color.brand : Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            }
+        }
+    }
+
+    private func reactionChips(_ reactions: [String: String]) -> some View {
+        let counts = Dictionary(grouping: reactions.values, by: { $0 }).mapValues(\.count)
+        let sorted = counts.sorted { $0.value > $1.value }
+        return HStack(spacing: 4) {
+            ForEach(sorted, id: \.key) { item in
+                let isMine = reactions[myId] == item.key
+                Button {
+                    onReact(isMine ? nil : item.key)
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(item.key)
+                        if item.value > 1 {
+                            Text("\(item.value)").font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(isMine ? Color.brand.opacity(0.25) : Color(.tertiarySystemFill), in: Capsule())
+                    .overlay(Capsule().strokeBorder(isMine ? Color.brand : .clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .transition(.scale.combined(with: .opacity))
     }
 }
 

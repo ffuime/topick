@@ -4,6 +4,7 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+  developmentLanguage: ja
 packages:
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
@@ -56,6 +57,9 @@ targets:
       path: toPick/Info.plist
       properties:
         CFBundleDisplayName: topick
+        CFBundleDevelopmentRegion: ja
+        CFBundleLocalizations: [ja]
+        CFBundleAllowMixedLocalizations: true
         CFBundleURLTypes:
           - CFBundleURLName: com.ffuime.topick
             CFBundleURLSchemes: [topick]

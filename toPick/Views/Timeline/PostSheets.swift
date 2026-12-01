@@ -40,6 +40,11 @@ struct CommentsSheet: View {
                     .listStyle(.plain)
                 }
             }
+            .refreshable {
+                guard let id = post.id else { return }
+                comments = await PostService.comments(postId: id)
+                await users.load(comments.map(\.authorId))
+            }
             .navigationTitle("コメント")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
@@ -324,7 +329,7 @@ struct NotificationsView: View {
                                 }
                                 Spacer()
                                 if !n.read {
-                                    Circle().fill(.blue).frame(width: 8, height: 8)
+                                    Circle().fill(Color.brand).frame(width: 8, height: 8)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -332,6 +337,9 @@ struct NotificationsView: View {
                         .buttonStyle(.plain)
                     }
                 }
+            }
+            .refreshable {
+                for id in Set(session.notifications.map(\.fromId)) { await users.load(id, force: true) }
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)
@@ -357,37 +365,63 @@ struct FriendRequestRow: View {
     @Environment(SessionStore.self) private var session
     let request: FriendRequest
     @State private var busy = false
+    @State private var result: Bool?
 
     var body: some View {
         HStack(spacing: 12) {
-            NavigationLink(value: UserRoute(id: request.from)) {
-                HStack(spacing: 12) {
-                    UserAvatar(id: request.from, size: 40)
-                    VStack(alignment: .leading) {
-                        UserName(id: request.from).font(.subheadline.weight(.semibold))
-                        UserName(id: request.from, handle: true).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            UserAvatar(id: request.from, size: 40)
+            VStack(alignment: .leading) {
+                UserName(id: request.from).font(.subheadline.weight(.semibold))
+                UserName(id: request.from, handle: true).font(.caption).foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            Spacer()
-            Button("承認") {
-                guard let uid = session.uid else { return }
-                busy = true
-                Task {
-                    try? await FriendService.accept(request, me: uid)
+            Spacer(minLength: 8)
+            if let result {
+                Label(result ? "承認しました" : "拒否しました", systemImage: result ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(result ? .green : .red)
+                    .transition(.scale.combined(with: .opacity))
+            } else {
+                Button {
+                    respond(accept: true)
+                } label: {
+                    Text("承認").font(.subheadline.weight(.bold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .disabled(busy)
+
+                Button {
+                    respond(accept: false)
+                } label: {
+                    Text("拒否").font(.subheadline.weight(.bold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(busy)
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.7), value: result)
+    }
+
+    private func respond(accept: Bool) {
+        guard let uid = session.uid else { return }
+        busy = true
+        Task {
+            if accept {
+                do {
+                    try await FriendService.accept(request, me: uid)
+                    Haptics.success()
+                    result = true
+                } catch {
                     busy = false
+                    return
                 }
+            } else {
+                await FriendService.decline(request)
+                Haptics.tap()
+                result = false
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(busy)
-            Button {
-                Task { await FriendService.decline(request) }
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.bordered)
-            .disabled(busy)
+            busy = false
         }
     }
 }

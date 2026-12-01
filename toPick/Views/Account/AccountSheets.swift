@@ -198,121 +198,6 @@ struct CropMask: Shape {
     }
 }
 
-// MARK: - Onboarding
-
-struct ProfileSetupView: View {
-    @Environment(SessionStore.self) private var session
-    @State private var displayName = ""
-    @State private var handle = ""
-    @State private var avatar: Data?
-    @State private var saving = false
-    @State private var errorMessage: String?
-    @State private var showRestore = false
-
-    private var handleValid: Bool { SessionStore.isValidHandle(handle.lowercased()) }
-    private var canSave: Bool { handleValid && !displayName.trimmingCharacters(in: .whitespaces).isEmpty && !saving }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    VStack(spacing: 12) {
-                        LogoView().frame(width: 150)
-                        Text("毎日配られるお題を、みんなで撮ろう。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.top, 30)
-
-                    AvatarPicker(avatar: $avatar, fallbackName: displayName)
-
-                    VStack(spacing: 14) {
-                        field(title: "表示名") {
-                            TextField("例: とぴっく太郎", text: $displayName)
-                                .textContentType(.nickname)
-                        }
-                        field(title: "ハンドル") {
-                            HStack(spacing: 2) {
-                                Text("@").foregroundStyle(.secondary)
-                                TextField("topick_taro", text: $handle)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .keyboardType(.asciiCapable)
-                                    .onChange(of: handle) { _, new in
-                                        let filtered = String(new.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }.prefix(20))
-                                        if filtered != new { handle = filtered }
-                                    }
-                            }
-                        }
-                        Text("ハンドルは半角英小文字・数字・_ の3〜20文字。あとから変更できません。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.horizontal, 24)
-
-                    Button {
-                        save()
-                    } label: {
-                        Group {
-                            if saving { ProgressView() } else { Text("はじめる").font(.headline) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                    }
-                    .buttonStyle(.primaryFill)
-                    .disabled(!canSave)
-                    .padding(.horizontal, 24)
-
-                    Button("別の端末のアカウントを引き継ぐ") { showRestore = true }
-                        .font(.footnote)
-                }
-                .padding(.bottom, 40)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .alert("登録できませんでした", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-                Button("OK") {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
-            .sheet(isPresented: $showRestore) {
-                EmailLinkView(initialLink: "", forceMode: .signIn)
-            }
-            .toolbar {
-                // アカウント追加の途中なら、元のアカウントに戻れる
-                if session.canCancelAddingAccount {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("キャンセル", systemImage: "xmark") {
-                            session.cancelAddingAccount()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func field<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            content()
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-    }
-
-    private func save() {
-        saving = true
-        Task {
-            do {
-                try await session.createProfile(handle: handle, displayName: displayName, avatar: avatar)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            saving = false
-        }
-    }
-}
-
 // MARK: - Edit profile
 
 struct EditProfileView: View {
@@ -413,6 +298,7 @@ struct FriendsView: View {
     @State private var found: AppUser?
     @State private var searchError: String?
     @State private var searching = false
+    @State private var removingFriend: String?
 
     var body: some View {
         NavigationStack {
@@ -465,7 +351,7 @@ struct FriendsView: View {
                     }
                 }
 
-                Section("友だち (\(session.friends.count))") {
+                Section {
                     if session.friends.isEmpty {
                         Text("まだ友だちがいません").foregroundStyle(.secondary)
                     }
@@ -473,8 +359,49 @@ struct FriendsView: View {
                         NavigationLink(value: UserRoute(id: id)) {
                             userRow(id)
                         }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button {
+                                removingFriend = id
+                            } label: {
+                                Image(systemName: "person.fill.xmark")
+                            }
+                            .tint(.red)
+                            .accessibilityLabel("友だちを解除")
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                removingFriend = id
+                            } label: {
+                                Label("友だちを解除", systemImage: "person.fill.xmark")
+                            }
+                        }
+                    }
+                } header: {
+                    Text("友だち (\(session.friends.count))")
+                } footer: {
+                    if !session.friends.isEmpty {
+                        Text("左にスワイプすると友だちを解除できます。")
                     }
                 }
+            }
+            .refreshable {
+                await users.load(session.friends)
+                for id in session.friends { await users.load(id, force: true) }
+            }
+            .alert(
+                "友だちを解除しますか？",
+                isPresented: Binding(get: { removingFriend != nil }, set: { if !$0 { removingFriend = nil } })
+            ) {
+                Button("解除", role: .destructive) {
+                    if let id = removingFriend, let me = session.uid {
+                        Haptics.tap()
+                        Task { try? await FriendService.remove(friend: id, me: me) }
+                    }
+                    removingFriend = nil
+                }
+                Button("キャンセル", role: .cancel) { removingFriend = nil }
+            } message: {
+                Text("@\(users.users[removingFriend ?? ""]?.handle ?? "") との友だち関係を解除します。")
             }
             .navigationTitle("友だち")
             .navigationBarTitleDisplayMode(.inline)
@@ -521,8 +448,9 @@ struct FriendsView: View {
 struct SettingsView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
-    @State private var showLink = false
-    @State private var showRestore = false
+    @AppStorage("appearance") private var appearance = 0
+    @State private var showPassword = false
+    @State private var showRecovery = false
     @State private var confirmSignOut = false
     @State private var showAccounts = false
 
@@ -530,18 +458,26 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    LabeledContent("ハンドル", value: "@\(session.me?.handle ?? "")")
                     if session.isAnonymous {
-                        Label("メール未連携 (この端末のみ)", systemImage: "exclamationmark.triangle.fill")
+                        Label("パスワード未設定 (この端末でのみ使えます)", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
-                        Button("メールアドレスを連携する") { showLink = true }
+                        Button("パスワードを設定") { showPassword = true }
                     } else {
-                        LabeledContent("メールアドレス", value: session.accountEmail ?? "-")
+                        Button("パスワードを変更") { showPassword = true }
+                        if session.hasRecoveryEmail {
+                            LabeledContent("復旧用メール", value: session.accountEmail ?? "-")
+                        } else {
+                            Button("復旧用メールアドレスを登録") { showRecovery = true }
+                        }
                     }
                 } header: {
                     Text("アカウント")
                 } footer: {
                     if session.isAnonymous {
-                        Text("メールを連携すると、機種変更や再インストール後もアカウントを引き継げます。")
+                        Text("パスワードを設定すると、機種変更や再インストールのあとも @\(session.me?.handle ?? "") でログインできます。")
+                    } else if !session.hasRecoveryEmail {
+                        Text("メールアドレスを登録しておくと、パスワードを忘れた時に再設定できます。")
                     }
                 }
 
@@ -555,10 +491,13 @@ struct SettingsView: View {
                     Text("マイページタブの長押しでも開けます。ダブルタップで直前のアカウントに切り替わります。")
                 }
 
-                Section {
-                    Button("別の端末のアカウントを引き継ぐ") { showRestore = true }
-                } footer: {
-                    Text("いまのアカウント枠で、メールを連携済みのアカウントにログインし直します。")
+                Section("外観") {
+                    Picker("外観", selection: $appearance) {
+                        Text("システム").tag(0)
+                        Text("ライト").tag(1)
+                        Text("ダーク").tag(2)
+                    }
+                    .pickerStyle(.segmented)
                 }
 
                 Section {
@@ -577,142 +516,20 @@ struct SettingsView: View {
                     Button("閉じる", systemImage: "xmark") { dismiss() }
                 }
             }
+            .task { await session.reloadAuthUser() }
             .sheet(isPresented: $showAccounts) { AccountSwitcherSheet() }
-            .sheet(isPresented: $showLink) { EmailLinkView(initialLink: "", forceMode: .link) }
-            .sheet(isPresented: $showRestore) { EmailLinkView(initialLink: "", forceMode: .signIn) }
-            .confirmationDialog(
-                session.isAnonymous ? "メール未連携のままログアウトすると、このアカウントには二度とログインできません。" : "ログアウトしますか？",
-                isPresented: $confirmSignOut,
-                titleVisibility: .visible
+            .sheet(isPresented: $showPassword) { PasswordSettingSheet() }
+            .sheet(isPresented: $showRecovery) { RecoveryEmailSheet() }
+            .alert(
+                session.isAnonymous ? "パスワード未設定のままログアウトすると、このアカウントには二度とログインできません。" : "ログアウトしますか？",
+                isPresented: $confirmSignOut
             ) {
                 Button("ログアウト", role: .destructive) {
                     dismiss()
                     session.signOut()
                 }
+                Button("キャンセル", role: .cancel) {}
             }
-        }
-    }
-}
-
-// MARK: - Email link
-
-struct EmailLinkView: View {
-    @Environment(SessionStore.self) private var session
-    @Environment(\.dismiss) private var dismiss
-    var initialLink: String
-    var forceMode: SessionStore.EmailLinkMode? = nil
-
-    @State private var mode: SessionStore.EmailLinkMode = .link
-    @State private var email = ""
-    @State private var link = ""
-    @State private var sent = false
-    @State private var working = false
-    @State private var errorMessage: String?
-    @State private var done = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if forceMode == nil {
-                    Section {
-                        Picker("操作", selection: $mode) {
-                            Text("この端末に連携").tag(SessionStore.EmailLinkMode.link)
-                            Text("引き継いでログイン").tag(SessionStore.EmailLinkMode.signIn)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                }
-
-                Section {
-                    TextField("メールアドレス", text: $email)
-                        .keyboardType(.emailAddress)
-                        .textContentType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button(sent ? "リンクを再送信" : "ログイン用リンクを送信") { sendLink() }
-                        .disabled(email.isEmpty || working)
-                } header: {
-                    Text("1. メールアドレス")
-                } footer: {
-                    if sent { Text("\(email) にリンクを送信しました。") }
-                }
-
-                Section {
-                    TextField("https://…", text: $link, axis: .vertical)
-                        .lineLimit(1...4)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.footnote.monospaced())
-                    PasteButton(payloadType: String.self) { strings in
-                        if let s = strings.first { link = s }
-                    }
-                    .labelStyle(.titleAndIcon)
-                } header: {
-                    Text("2. メールのリンクを貼り付け")
-                } footer: {
-                    Text("届いたメールのリンクを長押しして「リンクをコピー」し、ここに貼り付けてください。")
-                }
-
-                Section {
-                    Button {
-                        complete()
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if working { ProgressView() } else { Text(mode == .link ? "連携する" : "ログインする").bold() }
-                            Spacer()
-                        }
-                    }
-                    .disabled(link.isEmpty || email.isEmpty || working)
-                }
-            }
-            .navigationTitle(mode == .link ? "メールを連携" : "アカウントを引き継ぐ")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる", systemImage: "xmark") { dismiss() }
-                }
-            }
-            .alert("エラー", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-                Button("OK") {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
-            .alert(mode == .link ? "連携しました" : "ログインしました", isPresented: $done) {
-                Button("OK") { dismiss() }
-            }
-        }
-        .onAppear {
-            if let forceMode { mode = forceMode }
-            if link.isEmpty { link = initialLink }
-            if email.isEmpty { email = session.pendingEmail ?? "" }
-        }
-    }
-
-    private func sendLink() {
-        working = true
-        Task {
-            do {
-                try await session.sendEmailLink(to: email)
-                sent = true
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            working = false
-        }
-    }
-
-    private func complete() {
-        working = true
-        Task {
-            do {
-                try await session.completeEmailLink(link, email: email, mode: mode)
-                Haptics.success()
-                done = true
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            working = false
         }
     }
 }

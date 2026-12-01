@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import FirebaseFirestore
 
-enum FeedMode: String, CaseIterable, Identifiable {
+enum FeedMode: String, CaseIterable, Identifiable, Codable {
     case all, friends
 
     var id: String { rawValue }

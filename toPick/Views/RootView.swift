@@ -17,13 +17,26 @@ struct RootView: View {
                 )
             case .failed(let message):
                 MessageScreen(symbol: "wifi.exclamationmark", title: "接続できませんでした", message: message)
-            case .needsProfile:
-                ProfileSetupView()
+            case .signedOut:
+                WelcomeView()
             case .ready:
-                MainTabView()
+                if session.needsDetails {
+                    ProfileDetailsView()
+                } else {
+                    // アカウントが変わったら画面ごと作り直し、前のアカウントのデータを残さない
+                    MainTabView()
+                        .id(session.accountKey)
+                }
             }
         }
         .animation(.smooth, value: session.phase)
+        .overlay {
+            if let slot = session.switchingTo {
+                AccountSwitchOverlay(slot: slot)
+                    .transition(.opacity.combined(with: .scale(scale: 1.04)))
+            }
+        }
+        .animation(.smooth(duration: 0.35), value: session.switchingTo?.id)
         .task { session.start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { session.refreshDay() }
@@ -62,6 +75,42 @@ struct LogoView: View {
             .renderingMode(.template)
             .aspectRatio(724.0 / 224.0, contentMode: .fit)
             .foregroundStyle(.primary)
-            .accessibilityLabel("toPick")
+            .accessibilityLabel("topick")
+    }
+}
+
+/// アカウント切り替え中の演出
+struct AccountSwitchOverlay: View {
+    let slot: AccountSlot
+    @State private var appeared = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+            VStack(spacing: 18) {
+                SlotAvatar(slot: slot, size: 104)
+                    .overlay(Circle().strokeBorder(Color.brand, lineWidth: 3).padding(-6))
+                    .scaleEffect(appeared ? 1 : 0.55)
+                    .rotation3DEffect(.degrees(appeared ? 0 : -90), axis: (x: 0, y: 1, z: 0))
+                    .blur(radius: appeared ? 0 : 10)
+                VStack(spacing: 4) {
+                    Text(slot.displayName ?? "新しいアカウント")
+                        .font(.title2.weight(.bold))
+                    if let handle = slot.handle {
+                        Text("@\(handle)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 12)
+            }
+        }
+        .onAppear {
+            Haptics.soft()
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) { appeared = true }
+        }
     }
 }

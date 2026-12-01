@@ -51,10 +51,9 @@ struct AccountSwitcherSheet: View {
                     Button("閉じる", systemImage: "xmark") { dismiss() }
                 }
             }
-            .confirmationDialog(
+            .alert(
                 removalTitle,
-                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                titleVisibility: .visible
+                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
             ) {
                 Button("ログアウト", role: .destructive) {
                     if let slot = removing {
@@ -63,6 +62,7 @@ struct AccountSwitcherSheet: View {
                     }
                     removing = nil
                 }
+                Button("キャンセル", role: .cancel) { removing = nil }
             }
         }
         .presentationDetents([.medium, .large])
@@ -123,9 +123,11 @@ struct SlotAvatar: View {
 struct TabBarLongPress: UIViewRepresentable {
     /// 対象タブのタイトル (タブボタンのアクセシビリティラベルと一致させる)
     let title: String
+    /// ラベルで見つからない時に使う、タブバー全幅に対する対象タブの位置 (左端〜右端の割合)
+    var fallbackRange: ClosedRange<CGFloat> = 0.52...0.79
     let action: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(title: title, action: action) }
+    func makeCoordinator() -> Coordinator { Coordinator(title: title, range: fallbackRange, action: action) }
 
     func makeUIView(context: Context) -> InstallerView {
         let v = InstallerView()
@@ -147,51 +149,70 @@ struct TabBarLongPress: UIViewRepresentable {
             install()
         }
 
+        /// ウィンドウ全体に長押しを付け、タブバー上で押された時だけ反応させる
         func install() {
             guard let window, let coordinator else { return }
-            DispatchQueue.main.async {
-                guard let bar = Self.findTabBar(in: window) else { return }
-                if bar.gestureRecognizers?.contains(where: { $0.name == "topick.longpress" }) == true { return }
-                let g = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.pressed(_:)))
-                g.name = "topick.longpress"
-                g.minimumPressDuration = 0.45
-                g.cancelsTouchesInView = false
-                bar.addGestureRecognizer(g)
+            // 画面の作り直しで古いコーディネーターが消えていたら付け直す
+            if let existing = window.gestureRecognizers?.first(where: { $0.name == "topick.tablongpress" }) {
+                if existing.delegate === coordinator { return }
+                window.removeGestureRecognizer(existing)
             }
-        }
-
-        static func findTabBar(in view: UIView) -> UITabBar? {
-            if let bar = view as? UITabBar { return bar }
-            for sub in view.subviews {
-                if let found = findTabBar(in: sub) { return found }
-            }
-            return nil
+            let g = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.pressed(_:)))
+            g.name = "topick.tablongpress"
+            g.minimumPressDuration = 0.45
+            g.cancelsTouchesInView = false
+            g.delaysTouchesBegan = false
+            g.delegate = coordinator
+            window.addGestureRecognizer(g)
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let title: String
+        let range: ClosedRange<CGFloat>
         var action: () -> Void
 
-        init(title: String, action: @escaping () -> Void) {
+        init(title: String, range: ClosedRange<CGFloat>, action: @escaping () -> Void) {
             self.title = title
+            self.range = range
             self.action = action
         }
 
+        nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+
         @objc func pressed(_ g: UILongPressGestureRecognizer) {
-            guard g.state == .began, let bar = g.view else { return }
+            guard g.state == .began, let window = g.view else { return }
+            guard let bar = Self.findTabBar(in: window), !bar.isHidden, bar.alpha > 0.01 else { return }
             let point = g.location(in: bar)
-            if let target = Self.find(label: title, in: bar),
-               target.convert(target.bounds, to: bar).insetBy(dx: -6, dy: -6).contains(point) {
+            guard bar.bounds.insetBy(dx: 0, dy: -12).contains(point) else { return }
+
+            let hit: Bool
+            if let target = Self.find(label: title, in: bar) {
+                hit = target.convert(target.bounds, to: bar).insetBy(dx: -8, dy: -8).contains(point)
+            } else {
+                let ratio = point.x / max(bar.bounds.width, 1)
+                hit = range.contains(ratio)
+            }
+            if hit {
                 Haptics.success()
                 action()
             }
         }
 
+        static func findTabBar(in view: UIView) -> UITabBar? {
+            if let bar = view as? UITabBar, bar.window != nil { return bar }
+            for sub in view.subviews {
+                if let found = findTabBar(in: sub) { return found }
+            }
+            return nil
+        }
+
         /// タブボタン (ラベルにタイトルを含むビュー) を探す
         static func find(label: String, in view: UIView) -> UIView? {
-            if view.accessibilityLabel?.contains(label) == true, view.bounds.width > 0 { return view }
+            if view.accessibilityLabel?.contains(label) == true, view.bounds.width > 0, view.bounds.width < 300 { return view }
             for sub in view.subviews {
                 if let found = find(label: label, in: sub) { return found }
             }

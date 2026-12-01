@@ -83,6 +83,8 @@ struct Conversation: Codable, Identifiable, Hashable {
     var unread: [String: Int]?
     var pinnedBy: [String]?
     var hiddenFor: [String]?
+    /// メンバーごとの最終既読時刻
+    var readAt: [String: Date]?
 
     func other(than me: String) -> String {
         members.first(where: { $0 != me }) ?? me
@@ -103,6 +105,8 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var postId: String?
     var postTopic: String?
     var postThumb: Data?
+    /// uid -> 絵文字
+    var reactions: [String: String]?
 }
 
 struct AppNotification: Codable, Identifiable, Hashable {
@@ -139,17 +143,29 @@ enum AppError: LocalizedError {
     case missingEmail
     case userNotFound
     case imageTooLarge
+    case weakPassword
+    case badCredentials
+    case tooManyRequests
+    case requiresRecentLogin
+    case needsPassword
+    case passwordMismatch
 
     var errorDescription: String? {
         switch self {
         case .notSignedIn: "サインインしていません。"
-        case .handleTaken: "このハンドルは既に使われています。"
+        case .handleTaken: "このハンドルは既に使われています。別のハンドルを選んでください。"
         case .invalidHandle: "ハンドルは半角英小文字・数字・_ の3〜20文字で入力してください。"
         case .invalidLink: "ログイン用のリンクではありません。メールのリンクをそのままコピーしてください。"
         case .emailInUse: "このメールアドレスは別のアカウントで使われています。「既存のアカウントを引き継ぐ」からログインしてください。"
         case .missingEmail: "メールアドレスを入力してください。"
         case .userNotFound: "ユーザーが見つかりません。"
         case .imageTooLarge: "画像を圧縮できませんでした。"
+        case .weakPassword: "パスワードは8文字以上にしてください。"
+        case .badCredentials: "ハンドル（またはメールアドレス）かパスワードが違います。"
+        case .tooManyRequests: "試行回数が多すぎます。しばらく待ってからお試しください。"
+        case .requiresRecentLogin: "安全のため、いったんログインし直してから操作してください。"
+        case .needsPassword: "先にパスワードを設定してください。"
+        case .passwordMismatch: "確認用のパスワードが一致しません。"
         }
     }
 }

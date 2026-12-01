@@ -154,14 +154,14 @@ struct FriendGrid: View {
                             UserAvatar(id: id, size: 58)
                                 .padding(3)
                                 .overlay {
-                                    Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.5)
+                                    Circle().strokeBorder(selected ? Color.brand : .clear, lineWidth: 2.5)
                                 }
                                 .overlay(alignment: .bottomTrailing) {
                                     if selected {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.title3)
                                             .symbolRenderingMode(.palette)
-                                            .foregroundStyle(Color(.systemBackground), Color.accentColor)
+                                            .foregroundStyle(.white, Color.brand)
                                     }
                                 }
                             UserName(id: id)
@@ -213,9 +213,9 @@ struct ComposerBar: View {
                             .font(.system(size: 17, weight: .bold))
                     }
                 }
-                .foregroundStyle(Color(.systemBackground))
+                .foregroundStyle(.white)
                 .frame(width: height, height: height)
-                .background(Color.primary.opacity(canSend ? 1 : 0.25), in: Circle())
+                .background(Color.brand.opacity(canSend ? 1 : 0.35), in: Circle())
                 .animation(.snappy, value: canSend)
             }
             .buttonStyle(.plain)
@@ -237,17 +237,17 @@ struct ComposerBar: View {
     }
 }
 
-/// 塗りつぶしのメインボタン (ダークモードでも文字が見えるよう前景/背景を反転)
+/// ブランドカラーで塗りつぶしたメインボタン
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(Color(.systemBackground))
+            .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(
-                Color.primary.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.3),
+                Color.brand.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.35),
                 in: Capsule()
             )
             .contentShape(Capsule())
@@ -256,6 +256,12 @@ struct PrimaryButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == PrimaryButtonStyle {
     static var primaryFill: PrimaryButtonStyle { PrimaryButtonStyle() }
+    static var brandFill: PrimaryButtonStyle { PrimaryButtonStyle() }
+}
+
+extension Color {
+    /// ブランドカラー (紫・ライト/ダークで明るさが変わる)
+    static let brand = Color("Brand")
 }
 
 extension View {

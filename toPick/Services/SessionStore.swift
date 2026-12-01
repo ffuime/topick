@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Observation
 import FirebaseCore
 import FirebaseAuth
@@ -7,7 +8,7 @@ import FirebaseFirestore
 enum SessionPhase: Equatable {
     case loading
     case notConfigured
-    case needsProfile
+    case signedOut
     case ready
     case failed(String)
 }
@@ -32,8 +33,11 @@ final class SessionStore {
 
     /// 投稿が完了するたびに増える (タイムラインの再読み込み用)
     var feedVersion = 0
-    /// メールリンクを開いた時に受け取ったリンク
-    var pendingEmailLink: String?
+    /// アカウント切り替えのアニメーション中に表示する切替先
+    var switchingTo: AccountSlot?
+
+    /// アカウントが変わるたびに変わる (画面を作り直すためのキー)
+    var accountKey: String { AccountStore.shared.currentSlot + "/" + (uid ?? "-") }
 
     var unreadMessages: Int {
         guard let uid else { return 0 }
@@ -103,16 +107,9 @@ final class SessionStore {
             teardown()
             uid = nil
             me = nil
-            phase = .loading
-            let slot = AccountStore.shared.currentSlot
-            Task {
-                do {
-                    _ = try await FirebaseContext.auth.signInAnonymously()
-                } catch {
-                    guard AccountStore.shared.currentSlot == slot else { return }
-                    self.phase = .failed(error.localizedDescription)
-                }
-            }
+            needsDetails = false
+            accountEmail = nil
+            phase = .signedOut
             return
         }
         isAnonymous = user.isAnonymous
@@ -120,6 +117,8 @@ final class SessionStore {
         if uid == user.uid { return }
         teardown()
         uid = user.uid
+        me = nil
+        needsDetails = UserDefaults.standard.bool(forKey: detailsKey(user.uid))
         phase = .loading
         listenMe(user.uid)
         listenConversations(user.uid)
@@ -141,9 +140,19 @@ final class SessionStore {
         today = nil
         topicsLoaded = false
         phase = .loading
+        needsDetails = false
+        switchingTo = AccountStore.shared.slots.first { $0.id == slot }
         AccountStore.shared.setCurrent(slot)
         attachAuth()
         feedVersion += 1
+        // 切り替えアニメーションは最低限見せてから、読み込みが終わり次第消す
+        Task {
+            try? await Task.sleep(for: .milliseconds(850))
+            for _ in 0..<40 where phase == .loading {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            withAnimation(.smooth(duration: 0.45)) { switchingTo = nil }
+        }
     }
 
     /// 直前に使っていたアカウントへ
@@ -155,7 +164,7 @@ final class SessionStore {
         switchAccount(to: prev)
     }
 
-    /// 新しいアカウントを追加 (匿名で始まり、プロフィール作成画面へ)
+    /// 新しいアカウントを追加 (ログイン / 新規登録画面へ)
     func addAccount() {
         let slot = AccountStore.shared.createSlot()
         switchAccount(to: slot)
@@ -172,9 +181,7 @@ final class SessionStore {
         let slot = store.currentSlot
         let fallback = store.slots.first { $0.id != slot && $0.handle != nil }?.id
         guard let back = (store.previousSlot.flatMap { p in store.slots.contains { $0.id == p && $0.handle != nil } ? p : nil }) ?? fallback else { return }
-        let abandoned = FirebaseContext.auth.currentUser
         switchAccount(to: back)
-        if let abandoned, abandoned.isAnonymous { abandoned.delete { _ in } }
         if let app = FirebaseContext.app(for: slot) { try? Auth.auth(app: app).signOut() }
         store.remove(slot)
     }
@@ -224,7 +231,7 @@ final class SessionStore {
                         self.phase = .ready
                     } else if !snap.exists {
                         self.me = nil
-                        self.phase = .needsProfile
+                        self.ensureProfileDocument()
                     }
                 } else if let error, self.me == nil {
                     self.phase = .failed(error.localizedDescription)
@@ -301,19 +308,53 @@ final class SessionStore {
         handle.range(of: "^[a-z0-9_]{3,20}$", options: .regularExpression) != nil
     }
 
-    func createProfile(handle rawHandle: String, displayName: String, avatar: Data?) async throws {
-        guard let uid else { throw AppError.notSignedIn }
-        let handle = rawHandle.lowercased()
-        guard Self.isValidHandle(handle) else { throw AppError.invalidHandle }
-        let handleRef = FS.db.collection("handles").document(handle)
-        if try await handleRef.getDocument().exists { throw AppError.handleTaken }
+    /// ハンドルから作るログイン用の疑似メール
+    static let pseudoDomain = "users.topick.app"
 
+    static func pseudoEmail(_ handle: String) -> String {
+        "\(handle.lowercased())@\(pseudoDomain)"
+    }
+
+    static func handle(fromPseudo email: String) -> String? {
+        let suffix = "@\(pseudoDomain)"
+        guard email.lowercased().hasSuffix(suffix) else { return nil }
+        return String(email.lowercased().dropLast(suffix.count))
+    }
+
+    /// 本物のメール (復旧用) が登録されているか
+    var hasRecoveryEmail: Bool {
+        guard let email = accountEmail else { return false }
+        return Self.handle(fromPseudo: email) == nil
+    }
+
+    @ObservationIgnored private var creatingProfileDoc = false
+
+    /// ログイン済みだがプロフィール文書が無い時: 疑似メールならハンドルから作る。それ以外はログアウト
+    private func ensureProfileDocument() {
+        guard let user = FirebaseContext.auth.currentUser, let uid else { return }
+        guard let email = user.email, let handle = Self.handle(fromPseudo: email) else {
+            try? FirebaseContext.auth.signOut()
+            return
+        }
+        guard !creatingProfileDoc else { return }
+        creatingProfileDoc = true
+        Task {
+            defer { creatingProfileDoc = false }
+            do {
+                try await createProfileDocument(uid: uid, handle: handle)
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func createProfileDocument(uid: String, handle: String) async throws {
         let user = AppUser(
             id: nil,
             handle: handle,
-            displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+            displayName: handle,
             bio: "",
-            avatar: avatar,
+            avatar: nil,
             friends: [],
             createdAt: .now,
             postCount: 0,
@@ -322,7 +363,7 @@ final class SessionStore {
             doneTopicIds: []
         )
         let batch = FS.db.batch()
-        batch.setData(["uid": uid], forDocument: handleRef)
+        batch.setData(["uid": uid], forDocument: FS.db.collection("handles").document(handle))
         try batch.setData(from: user, forDocument: FS.users.document(uid))
         try await batch.commit()
     }
@@ -338,64 +379,119 @@ final class SessionStore {
         try await FS.users.document(uid).updateData(data)
     }
 
-    // MARK: - Email link
+    // MARK: - Sign up / Sign in
 
-    enum EmailLinkMode {
-        /// いまの匿名アカウントにメールを紐づける
-        case link
-        /// 既存アカウントにログインして引き継ぐ
-        case signIn
+    /// 新規登録直後で、表示名とアイコンの設定がまだ
+    var needsDetails = false
+
+    private func detailsKey(_ uid: String) -> String { "pendingDetails.\(uid)" }
+
+    func finishDetails() {
+        if let uid { UserDefaults.standard.removeObject(forKey: detailsKey(uid)) }
+        withAnimation(.smooth) { needsDetails = false }
     }
 
-    func sendEmailLink(to email: String) async throws {
-        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty else { throw AppError.missingEmail }
-        let settings = ActionCodeSettings()
-        let projectID = FirebaseApp.app()?.options.projectID ?? ""
-        settings.url = URL(string: "https://\(projectID).firebaseapp.com/finishSignIn")
-        settings.handleCodeInApp = true
-        settings.setIOSBundleID(Bundle.main.bundleIdentifier ?? "com.ffuime.topick")
-        try await FirebaseContext.auth.sendSignInLink(toEmail: email, actionCodeSettings: settings)
-        UserDefaults.standard.set(email, forKey: "pendingEmail")
-    }
-
-    var pendingEmail: String? { UserDefaults.standard.string(forKey: "pendingEmail") }
-
-    func isEmailLink(_ link: String) -> Bool {
-        guard FirebaseBootstrap.isConfigured else { return false }
-        return FirebaseContext.auth.isSignIn(withEmailLink: link.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
-    func completeEmailLink(_ rawLink: String, email rawEmail: String, mode: EmailLinkMode) async throws {
-        let link = rawLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty else { throw AppError.missingEmail }
-        guard FirebaseContext.auth.isSignIn(withEmailLink: link) else { throw AppError.invalidLink }
-
-        switch mode {
-        case .link:
-            guard let user = FirebaseContext.auth.currentUser else { throw AppError.notSignedIn }
-            let credential = EmailAuthProvider.credential(withEmail: email, link: link)
-            do {
-                let result = try await user.link(with: credential)
-                accountEmail = result.user.email
-                isAnonymous = result.user.isAnonymous
-            } catch let error as NSError where error.code == 17025 || error.code == 17007 {
-                throw AppError.emailInUse
-            }
-        case .signIn:
-            let result = try await FirebaseContext.auth.signIn(withEmail: email, link: link)
-            accountEmail = result.user.email
-            isAnonymous = result.user.isAnonymous
+    /// ハンドルとパスワードで新規登録
+    func signUp(handle raw: String, password: String) async throws {
+        let handle = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        guard Self.isValidHandle(handle) else { throw AppError.invalidHandle }
+        guard password.count >= 8 else { throw AppError.weakPassword }
+        if try await FS.db.collection("handles").document(handle).getDocument().exists {
+            throw AppError.handleTaken
         }
-        UserDefaults.standard.removeObject(forKey: "pendingEmail")
-        pendingEmailLink = nil
+        do {
+            let result = try await FirebaseContext.auth.createUser(withEmail: Self.pseudoEmail(handle), password: password)
+            UserDefaults.standard.set(true, forKey: detailsKey(result.user.uid))
+            needsDetails = true
+        } catch let error as NSError {
+            throw Self.mapAuthError(error)
+        }
     }
 
-    func receivedURL(_ url: URL) {
-        let s = url.absoluteString
-        if isEmailLink(s) { pendingEmailLink = s }
+    /// ハンドル (またはメールアドレス) とパスワードでログイン
+    func signIn(identifier raw: String, password: String) async throws {
+        var id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if id.hasPrefix("@") { id.removeFirst() }
+        let email = id.contains("@") ? id : Self.pseudoEmail(id)
+        let store = AccountStore.shared
+        let slot = store.currentSlot
+        do {
+            let result = try await FirebaseContext.auth.signIn(withEmail: email, password: password)
+            // 同じアカウントが既に別の枠にあれば、そちらへ寄せる
+            if let other = store.slots.first(where: { $0.id != slot && $0.uid == result.user.uid }) {
+                switchAccount(to: other.id)
+                if let app = FirebaseContext.app(for: slot) { try? Auth.auth(app: app).signOut() }
+                store.remove(slot)
+            }
+        } catch let error as NSError {
+            throw Self.mapAuthError(error)
+        }
     }
+
+    /// パスワードの設定 (匿名で作った既存アカウント) または変更
+    func setPassword(_ password: String) async throws {
+        guard let user = FirebaseContext.auth.currentUser, let me else { throw AppError.notSignedIn }
+        guard password.count >= 8 else { throw AppError.weakPassword }
+        do {
+            if user.isAnonymous {
+                let credential = EmailAuthProvider.credential(withEmail: Self.pseudoEmail(me.handle), password: password)
+                let result = try await user.link(with: credential)
+                isAnonymous = result.user.isAnonymous
+                accountEmail = result.user.email
+                AccountStore.shared.update(AccountStore.shared.currentSlot, user: me, isAnonymous: isAnonymous)
+            } else {
+                try await user.updatePassword(to: password)
+            }
+        } catch let error as NSError {
+            throw Self.mapAuthError(error)
+        }
+    }
+
+    /// 復旧用のメールアドレスを登録 (確認メールのリンクを開くと切り替わる)
+    func registerRecoveryEmail(_ raw: String) async throws {
+        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty else { throw AppError.missingEmail }
+        guard let user = FirebaseContext.auth.currentUser else { throw AppError.notSignedIn }
+        guard !user.isAnonymous else { throw AppError.needsPassword }
+        do {
+            try await user.sendEmailVerification(beforeUpdatingEmail: email)
+        } catch let error as NSError {
+            throw Self.mapAuthError(error)
+        }
+    }
+
+    /// パスワード再設定メール (復旧用メールを登録済みのアカウントのみ)
+    func sendPasswordReset(email raw: String) async throws {
+        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard email.contains("@"), Self.handle(fromPseudo: email) == nil else { throw AppError.missingEmail }
+        do {
+            try await FirebaseContext.auth.sendPasswordReset(withEmail: email)
+        } catch let error as NSError {
+            throw Self.mapAuthError(error)
+        }
+    }
+
+    /// 確認メール経由でメールが変わった時などに最新の状態を読み直す
+    func reloadAuthUser() async {
+        guard let user = FirebaseContext.auth.currentUser else { return }
+        try? await user.reload()
+        accountEmail = FirebaseContext.auth.currentUser?.email
+        isAnonymous = FirebaseContext.auth.currentUser?.isAnonymous ?? isAnonymous
+    }
+
+    static func mapAuthError(_ error: NSError) -> Error {
+        switch error.code {
+        case 17007, 17025: return AppError.handleTaken
+        case 17026: return AppError.weakPassword
+        case 17009, 17011, 17004: return AppError.badCredentials
+        case 17010: return AppError.tooManyRequests
+        case 17014: return AppError.requiresRecentLogin
+        case 17008: return AppError.missingEmail
+        default: return error
+        }
+    }
+
+    func receivedURL(_ url: URL) {}
 
     /// ログアウト。ほかにアカウントがあればそちらに切り替えてから外す
     func signOut() {

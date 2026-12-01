@@ -86,13 +86,16 @@ struct PostCard: View {
             } message: {
                 Text(reportMessage ?? "")
             }
-            .confirmationDialog("この投稿を削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .alert("この投稿を削除しますか？", isPresented: $confirmDelete) {
                 Button("削除", role: .destructive) {
                     Task {
                         if let id = post.id { try? await PostService.delete(postId: id) }
                         onDelete()
                     }
                 }
+                Button("キャンセル", role: .cancel) {}
+            } message: {
+                Text("削除した投稿は元に戻せません。")
             }
     }
 

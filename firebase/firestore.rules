@@ -35,7 +35,9 @@ service cloud.firestore {
 
     // ---- ハンドル (一意性) ----
     match /handles/{handle} {
-      allow read: if signedIn();
+      // 新規登録前 (未ログイン) にハンドルの空きを確認するため、1件の取得は誰でも可
+      allow get: if true;
+      allow list: if signedIn();
       allow create: if signedIn() && request.resource.data.uid == me()
         && handle.matches('^[a-z0-9_]{3,20}$');
       allow update: if false;
@@ -100,6 +102,11 @@ service cloud.firestore {
         allow read: if signedIn() && me() in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
         allow create: if signedIn() && request.resource.data.senderId == me()
           && me() in getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members;
+        // 絵文字リアクション: メンバーが自分のキーだけ変更できる
+        allow update: if signedIn()
+          && me() in get(/databases/$(database)/documents/conversations/$(cid)).data.members
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([me()]);
       }
     }
   }

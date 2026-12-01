@@ -2,21 +2,45 @@ import SwiftUI
 
 struct TimelineView: View {
     @Environment(SessionStore.self) private var session
-    @State private var mode: FeedMode = .all
+    @Environment(AppRouter.self) private var router
+    /// 最後に開いていた「すべて / 友だち」を保存
+    @AppStorage("feedMode") private var mode: FeedMode = .all
     @State private var showTopics = false
     @State private var showNotifications = false
     @State private var showExtra = false
+    /// 表示中のフィードのスクロール量 (カメラ部分を追従させる)
+    @State private var heroOffset: CGFloat = 0
 
     var body: some View {
         NavigationStack {
-            // 「すべて / 友だち」は横スワイプでも切り替えられる
-            TabView(selection: $mode) {
-                FeedPage(mode: .all) { showExtra = true }
-                    .tag(FeedMode.all)
-                FeedPage(mode: .friends) { showExtra = true }
-                    .tag(FeedMode.friends)
+            GeometryReader { geo in
+                let heroHeight = (geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom) * 0.5
+                ZStack(alignment: .top) {
+                    // 「タップして撮影」はページ送りしても動かない (縦スクロールには追従)
+                    CameraHero()
+                        .frame(height: heroHeight)
+                        .offset(y: -heroOffset)
+                        .allowsHitTesting(false)
+
+                    // 「すべて / 友だち」は横スワイプでも切り替えられる
+                    TabView(selection: $mode) {
+                        ForEach(FeedMode.allCases) { m in
+                            FeedPage(
+                                mode: m,
+                                isActive: mode == m,
+                                heroHeight: heroHeight,
+                                insets: geo.safeAreaInsets,
+                                onHeroTap: { router.openCamera(origin: UnitPoint(x: 0.5, y: 0.3)) },
+                                onScroll: { if mode == m { heroOffset = $0 } },
+                                onOpenExtra: { showExtra = true }
+                            )
+                            .tag(m)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .ignoresSafeArea()
+                }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     FeedModePicker(mode: $mode)
@@ -30,7 +54,7 @@ struct TimelineView: View {
                         Image(systemName: "bell.fill")
                             .overlay(alignment: .topTrailing) {
                                 if session.unreadNotifications > 0 {
-                                    Circle().fill(.red)
+                                    Circle().fill(Color.brand)
                                         .frame(width: 8, height: 8)
                                         .offset(x: 3, y: -2)
                                 }
@@ -41,11 +65,25 @@ struct TimelineView: View {
                     Button {
                         showTopics = true
                     } label: {
-                        Image(systemName: "doc.questionmark.fill")
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.questionmark.fill")
+                            if session.extraUnlocked {
+                                Text("+α")
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.brand, in: Capsule())
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .animation(.spring(response: 0.4, dampingFraction: 0.6), value: session.extraUnlocked)
                     }
-                    .accessibilityLabel("今日のトピック")
+                    .accessibilityLabel(session.extraUnlocked ? "今日のトピック (+α 解放済み)" : "今日のトピック")
                 }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .tabBar)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UserRoute.self) { route in
                 ProfileView(uid: route.id)
@@ -69,21 +107,37 @@ struct TimelineView: View {
 /// 1つのフィード (すべて or 友だち)
 struct FeedPage: View {
     @Environment(SessionStore.self) private var session
-    @Environment(AppRouter.self) private var router
     let mode: FeedMode
+    let isActive: Bool
+    let heroHeight: CGFloat
+    /// ナビゲーションバー・タブバーの分。スクロール内容はバーの下まで広げつつ、この分だけ余白を取る
+    let insets: EdgeInsets
+    let onHeroTap: () -> Void
+    let onScroll: (CGFloat) -> Void
     let onOpenExtra: () -> Void
 
     @State private var feed: FeedStore
-    @State private var extraArmed = true
     @State private var overscroll: CGFloat = 0
+    @State private var lastOffset: CGFloat = 0
 
-    /// +αトピックを開くのに必要なオーバースクロール量
-    private let extraThreshold: CGFloat = 30
-    /// リングが満ち始める位置 (末端に着く手前から反応させる)
-    private let extraLead: CGFloat = 70
+    /// 指を離した時にこれ以上引っぱっていれば +αトピックを開く
+    private let extraThreshold: CGFloat = 40
 
-    init(mode: FeedMode, onOpenExtra: @escaping () -> Void) {
+    init(
+        mode: FeedMode,
+        isActive: Bool,
+        heroHeight: CGFloat,
+        insets: EdgeInsets,
+        onHeroTap: @escaping () -> Void,
+        onScroll: @escaping (CGFloat) -> Void,
+        onOpenExtra: @escaping () -> Void
+    ) {
         self.mode = mode
+        self.isActive = isActive
+        self.heroHeight = heroHeight
+        self.insets = insets
+        self.onHeroTap = onHeroTap
+        self.onScroll = onScroll
         self.onOpenExtra = onOpenExtra
         _feed = State(initialValue: FeedStore(mode: mode))
     }
@@ -93,9 +147,13 @@ struct FeedPage: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                CameraHero {
-                    router.openCamera()
-                }
+                // 背面のカメラ部分をタップできるよう、同じ高さの透明な領域を置く
+                Color.clear
+                    .frame(height: heroHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onHeroTap() }
+                    .accessibilityLabel("タップして撮影")
+                    .accessibilityAddTraits(.isButton)
 
                 LazyVStack(spacing: 18) {
                     ForEach($feed.posts) { $post in
@@ -114,20 +172,31 @@ struct FeedPage: View {
             }
         }
         .scrollIndicators(.hidden)
+        .contentMargins(.top, insets.top, for: .scrollContent)
+        .contentMargins(.bottom, insets.bottom, for: .scrollContent)
+        .ignoresSafeArea()
         .refreshable { await feed.reload(session: session) }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            geo.contentOffset.y + geo.contentInsets.top
+        } action: { _, value in
+            lastOffset = value
+            if isActive { onScroll(value) }
+        }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
             return geo.contentOffset.y - max(maxOffset, 0)
         } action: { _, value in
             overscroll = value
-            guard canOpenExtra else { return }
-            if value >= extraThreshold, extraArmed {
-                extraArmed = false
+        }
+        .onScrollPhaseChange { old, new in
+            // 引っぱって離した時に開く
+            if old == .interacting, new != .interacting, canOpenExtra, overscroll >= extraThreshold {
                 Haptics.success()
                 onOpenExtra()
-            } else if value < 4 {
-                extraArmed = true
             }
+        }
+        .onChange(of: isActive) { _, active in
+            if active { onScroll(lastOffset) }
         }
         .task {
             if feed.posts.isEmpty { await feed.reload(session: session) }
@@ -157,16 +226,18 @@ struct FeedPage: View {
                         .padding(.bottom, 24)
                 }
                 if session.regularTopicsDone {
-                    OverscrollIndicator(progress: (overscroll + extraLead) / (extraThreshold + extraLead))
-                    Text("さらにスクロールして\n+αトピックを見る")
+                    OverscrollIndicator(progress: overscroll / extraThreshold)
+                    Text(overscroll >= extraThreshold ? "指を離して\n+αトピックを見る" : "さらにスクロールして\n+αトピックを見る")
                         .font(.subheadline.weight(.semibold))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                        .animation(.snappy, value: overscroll >= extraThreshold)
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 48)
-            .padding(.bottom, 24)
+            .padding(.top, 72)
+            .padding(.bottom, 140)
         }
     }
 }
@@ -272,38 +343,32 @@ enum SegmentLabel {
 /// タイムライン最上部のカメラ (3Dモデルは後で差し替え予定のため 2D で描画)
 struct CameraHero: View {
     @Environment(SessionStore.self) private var session
-    let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 18) {
-                Spacer(minLength: 0)
-                LogoView()
-                    .frame(width: 120)
-                CameraIllustration()
-                    .frame(width: 190, height: 140)
-                    .phaseAnimator([0.0, 1.0]) { content, phase in
-                        content
-                            .rotationEffect(.degrees(phase == 0 ? -4 : 3))
-                            .offset(y: phase == 0 ? -4 : 4)
-                    } animation: { _ in .easeInOut(duration: 2.4) }
-                VStack(spacing: 4) {
-                    Text("タップして撮影")
-                        .font(.headline)
-                    if let first = session.today?.topics.first {
-                        Text("今日のトピック: #\(first.title) ほか")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
+            LogoView()
+                .frame(width: 120)
+            CameraIllustration()
+                .frame(width: 190, height: 140)
+                .phaseAnimator([0.0, 1.0]) { content, phase in
+                    content
+                        .rotationEffect(.degrees(phase == 0 ? -4 : 3))
+                        .offset(y: phase == 0 ? -4 : 4)
+                } animation: { _ in .easeInOut(duration: 2.4) }
+            VStack(spacing: 4) {
+                Text("タップして撮影")
+                    .font(.headline)
+                if let first = session.today?.topics.first {
+                    Text("今日のトピック: #\(first.title) ほか")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity)
-            .containerRelativeFrame(.vertical) { length, _ in length * 0.5 }
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
     }
 }
 
