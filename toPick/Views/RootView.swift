@@ -96,12 +96,12 @@ struct BrandMark: View {
     var body: some View {
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
-            // アプリアイコンと同じ: 少し傾いた正方形のタグに太い「#」
+            // アプリアイコンと同じ: 少し傾いた横長のタグに太い「#」
             HashGlyph()
                 .fill(.white)
-                .frame(width: s * 0.44, height: s * 0.42)
-                .frame(width: s * 0.78, height: s * 0.78)
-                .background(Color.brand, in: RoundedRectangle(cornerRadius: s * 0.1, style: .continuous))
+                .frame(width: s * 0.4, height: s * 0.38)
+                .frame(width: s * 0.86, height: s * 0.62)
+                .background(Color.brand, in: RoundedRectangle(cornerRadius: s * 0.09, style: .continuous))
                 .rotationEffect(.degrees(-10))
                 .frame(width: s, height: s)
         }
