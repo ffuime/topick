@@ -26,12 +26,7 @@ final class AppRouter {
     static let tabCameraOrigin = UnitPoint(x: 0.88, y: 0.955)
 
     func openCamera(topic: Topic? = nil, origin: UnitPoint = UnitPoint(x: 0.5, y: 0.5)) {
-        // 標準のスライドではなく、撮影画面側で円が広がるアニメーションをする
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) {
-            cameraRequest = CameraRequest(topic: topic, origin: origin)
-        }
+        cameraRequest = CameraRequest(topic: topic, origin: origin)
     }
 }
 

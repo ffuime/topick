@@ -29,7 +29,6 @@ struct CameraScreen: View {
     @State private var errorMessage: String?
     @State private var pinchStart: CGFloat?
     @FocusState private var captionFocused: Bool
-    @State private var revealed = false
     @State private var visibility: PostVisibility = .public
     @State private var visibilityInitialized = false
     @State private var earnedCoins: Int?
@@ -50,20 +49,8 @@ struct CameraScreen: View {
                 .scaleEffect(1 - progress * 0.18, anchor: .top)
                 .offset(y: dragOffset * 0.85)
                 .simultaneousGesture(dismissGesture(height: geo.size.height))
-                .mask {
-                    // カメラボタンなどから円が広がるように表示する
-                    let center = CGPoint(x: geo.size.width * origin.x, y: geo.size.height * origin.y)
-                    let radius = hypot(max(center.x, geo.size.width - center.x), max(center.y, geo.size.height - center.y))
-                    Circle()
-                        .frame(width: radius * 2, height: radius * 2)
-                        .scaleEffect(revealed ? 1.02 : 0.02)
-                        .position(center)
-                }
         }
         .ignoresSafeArea()
-        .onAppear {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { revealed = true }
-        }
         .environment(\.colorScheme, .dark)
         .statusBarHidden(dragOffset == 0)
         .task { await camera.start() }
@@ -574,14 +561,7 @@ struct CameraScreen: View {
                 withTransaction(t) { dismiss() }
             }
         } else {
-            // 開いた位置へ円がしぼむように閉じる
-            withAnimation(.easeIn(duration: 0.28)) { revealed = false }
-            Task {
-                try? await Task.sleep(for: .milliseconds(270))
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) { dismiss() }
-            }
+            dismiss()
         }
     }
 
