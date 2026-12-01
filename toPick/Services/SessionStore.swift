@@ -570,7 +570,12 @@ final class SessionStore {
         }
     }
 
-    func receivedURL(_ url: URL) {}
+    /// リンク (ffui.me/topick?u=… / topick://u/…) で開くプロフィールのハンドル
+    var linkedHandle: String?
+
+    func receivedURL(_ url: URL) {
+        if let handle = ProfileLink.handle(from: url) { linkedHandle = handle }
+    }
 
     /// ログアウト。ほかにアカウントがあればそちらに切り替えてから外す
     func signOut() {

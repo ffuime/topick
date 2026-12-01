@@ -68,7 +68,7 @@ struct MessageScreen: View {
     }
 }
 
-/// ロゴ: ファインダーの枠 + 傾いた「#」タグのマーク と「topick」の文字
+/// ロゴ: 傾いた「#」タグのマーク と「topick」の文字
 struct LogoView: View {
     var body: some View {
         GeometryReader { g in
@@ -96,18 +96,14 @@ struct BrandMark: View {
     var body: some View {
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
-            ZStack {
-                ViewfinderCorners(length: s * 0.26)
-                    .stroke(Color.brand, style: StrokeStyle(lineWidth: s * 0.09, lineCap: .round, lineJoin: .round))
-                    .padding(s * 0.05)
-                HashGlyph()
-                    .fill(.white)
-                    .frame(width: s * 0.3, height: s * 0.28)
-                    .frame(width: s * 0.56, height: s * 0.36)
-                    .background(Color.brand, in: RoundedRectangle(cornerRadius: s * 0.06, style: .continuous))
-                    .rotationEffect(.degrees(-6))
-            }
-            .frame(width: s, height: s)
+            // アプリアイコンと同じ: 少し傾いた正方形のタグに太い「#」
+            HashGlyph()
+                .fill(.white)
+                .frame(width: s * 0.44, height: s * 0.42)
+                .frame(width: s * 0.78, height: s * 0.78)
+                .background(Color.brand, in: RoundedRectangle(cornerRadius: s * 0.1, style: .continuous))
+                .rotationEffect(.degrees(-10))
+                .frame(width: s, height: s)
         }
         .aspectRatio(1, contentMode: .fit)
     }

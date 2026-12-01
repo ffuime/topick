@@ -3,12 +3,10 @@ import FirebaseFirestore
 
 struct AccountView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(AppRouter.self) private var router
 
     var body: some View {
-        @Bindable var router = router
-        NavigationStack(path: $router.accountPath) {
-            ProfileView(uid: session.uid ?? "", isTabRoot: true)
+        NavigationStack {
+            ProfileView(uid: session.uid ?? "")
                 .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
                 .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
                 .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
@@ -21,8 +19,6 @@ struct ProfileView: View {
     @Environment(SessionStore.self) private var session
     @Environment(UserCache.self) private var users
     let uid: String
-    /// マイページタブの最初の画面 (上部のボタンは共通バーに出す)
-    var isTabRoot = false
 
     @State private var posts: [Post] = []
     @State private var lastDoc: DocumentSnapshot?
@@ -36,6 +32,8 @@ struct ProfileView: View {
     @State private var showCoins = false
     @State private var confirmBlock = false
     @State private var showCalendar = false
+    @State private var showNotifications = false
+    @State private var showQR = false
 
     private var isMe: Bool { uid == session.uid }
     private var user: AppUser? { isMe ? session.me : users.users[uid] }
@@ -77,7 +75,7 @@ struct ProfileView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if isMe && !isTabRoot {
+            if isMe {
                 // 所持コインは左上に
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -102,13 +100,24 @@ struct ProfileView: View {
                     }
                     .accessibilityLabel("友だち")
                     Button {
+                        showNotifications = true
+                    } label: {
+                        Image(systemName: "bell.fill")
+                            .overlay(alignment: .topTrailing) {
+                                if session.unreadNotifications > 0 {
+                                    Circle().fill(Color.brand).frame(width: 8, height: 8).offset(x: 3, y: -2)
+                                }
+                            }
+                    }
+                    .accessibilityLabel("通知")
+                    Button {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape.fill")
                     }
                     .accessibilityLabel("設定")
                 }
-            } else if !isMe && session.uid != nil {
+            } else if session.uid != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         let muted = (session.me?.muted ?? []).contains(uid)
@@ -168,6 +177,8 @@ struct ProfileView: View {
         .sheet(isPresented: $showFriendList) { FriendsView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showCoins) { CoinHistorySheet() }
+        .sheet(isPresented: $showNotifications) { NotificationsView() }
+        .sheet(isPresented: $showQR) { ProfileQRSheet() }
         .navigationDestination(isPresented: $showOthersFriends) {
             UserFriendsList(ids: user?.friends ?? [], name: user?.displayName ?? "")
         }
@@ -307,8 +318,10 @@ struct ProfileView: View {
                     Label("編集", systemImage: "pencil")
                 }
                 .buttonStyle(.glass)
-                ShareLink(item: shareText) {
-                    Label("共有", systemImage: "square.and.arrow.up")
+                Button {
+                    showQR = true
+                } label: {
+                    Label("共有", systemImage: "qrcode")
                 }
                 .buttonStyle(.glass)
             }
@@ -363,7 +376,7 @@ struct ProfileView: View {
                     }
                     .buttonStyle(.glass)
                 }
-                ShareLink(item: shareText) {
+                ShareLink(item: ProfileLink.web(user?.handle ?? ""), message: Text(shareText)) {
                     Image(systemName: "square.and.arrow.up")
                 }
                 .buttonStyle(.glass)
@@ -611,6 +624,8 @@ struct ProfileBackdrop: View {
 struct AvatarFullscreen: View {
     let user: AppUser?
     @Environment(\.dismiss) private var dismiss
+    @Environment(SessionStore.self) private var session
+    @State private var showEdit = false
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
 
@@ -641,7 +656,7 @@ struct AvatarFullscreen: View {
                     }
             }
         }
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: .topLeading) {
             Button {
                 dismiss()
             } label: {
@@ -655,6 +670,23 @@ struct AvatarFullscreen: View {
             .padding(16)
             .accessibilityLabel("閉じる")
         }
+        .overlay(alignment: .topTrailing) {
+            if let user, user.uid == session.uid {
+                Button {
+                    showEdit = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(16)
+                .accessibilityLabel("プロフィールを編集")
+            }
+        }
+        .sheet(isPresented: $showEdit) { EditProfileView() }
         .overlay(alignment: .bottom) {
             if let user {
                 VStack(spacing: 2) {

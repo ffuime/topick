@@ -226,10 +226,15 @@ struct TopicsSheet: View {
 
     @State private var revealed = false
     @State private var detent: PresentationDetent = .medium
+    @State private var overscroll: CGFloat = 0
+    private let extraThreshold: CGFloat = 40
 
     private var showsExtra: Bool {
-        revealExtra ? revealed : session.extraUnlocked
+        revealExtra ? revealed : (revealed || session.extraUnlocked)
     }
+
+    /// 通常トピックを全部撮ったのに、まだ +α を開いていない
+    private var canPullExtra: Bool { mode == .today && session.regularTopicsDone && !showsExtra }
 
     var body: some View {
         NavigationStack {
@@ -273,12 +278,43 @@ struct TopicsSheet: View {
                             Text("今日のトピックをすべて撮ったあなたへ。見つけるのが難しい、とっておきのお題です。")
                         }
                     }
+                    if canPullExtra {
+                        Section {
+                            VStack(spacing: 10) {
+                                OverscrollIndicator(progress: overscroll / extraThreshold)
+                                Text(overscroll >= extraThreshold ? "指を離して\n+αトピックを見る" : "さらにスクロールして\n+αトピックを見る")
+                                    .font(.subheadline.weight(.semibold))
+                                    .multilineTextAlignment(.center)
+                                    .foregroundStyle(.secondary)
+                                    .contentTransition(.opacity)
+                                    .animation(.snappy, value: overscroll >= extraThreshold)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
                 } else {
                     ContentUnavailableView(
                         session.topicsLoaded ? "今日のトピックを準備中" : "読み込み中…",
                         systemImage: "doc.questionmark",
                         description: Text("少し時間をおいて開き直してください")
                     )
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                let maxOffset = geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height
+                return geo.contentOffset.y - max(maxOffset, 0)
+            } action: { _, value in
+                overscroll = value
+            }
+            .onScrollPhaseChange { old, new in
+                // 一番下で引っぱって離すと +α を出す
+                if old == .interacting, new != .interacting, canPullExtra, overscroll >= extraThreshold {
+                    Haptics.success()
+                    detent = .large
+                    withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) { revealed = true }
+                    Task { await session.markExtraSeen() }
                 }
             }
             .task {

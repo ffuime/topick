@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>topick</title>
+<meta name="description" content="みんなに同じお題が届く写真SNS">
+<style>
+  :root { --bg: #f1ecff; --fg: #1a152e; --sub: #6b6680; --brand: #6a46f2; --card: #ffffff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1a152e; --fg: #f4f1ff; --sub: #a59fbd; --brand: #8e73ff; --card: #251e40; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+    padding: 24px 16px;
+  }
+  main { width: 100%; max-width: 360px; text-align: center; }
+  .mark { width: 88px; height: 88px; margin: 0 auto 20px; }
+  h1 { font-size: 28px; font-weight: 900; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .who { font-size: 17px; font-weight: 700; margin: 24px 0 4px; word-break: break-all; }
+  p { color: var(--sub); font-size: 14px; line-height: 1.6; margin: 0; }
+  .card { background: var(--card); border-radius: 24px; padding: 24px 20px; margin-top: 24px; }
+  a.button {
+    display: block; margin-top: 18px; padding: 14px; border-radius: 999px;
+    background: var(--brand); color: #fff; font-weight: 700; text-decoration: none; font-size: 16px;
+  }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+    <g transform="rotate(-10 50 50)">
+      <rect x="11" y="11" width="78" height="78" rx="10" fill="var(--brand)"/>
+      <g fill="#fff">
+        <polygon points="38.5,29 46.5,29 42.5,71 34.5,71"/>
+        <polygon points="57.5,29 65.5,29 61.5,71 53.5,71"/>
+        <rect x="28" y="38" width="44" height="8" rx="2.5"/>
+        <rect x="28" y="54" width="44" height="8" rx="2.5"/>
+      </g>
+    </g>
+  </svg>
+  <h1>topick</h1>
+  <p>みんなに同じお題が届く写真SNS</p>
+
+  <div class="card">
+    <div class="who" id="who">topick を開く</div>
+    <p id="note">アプリが入っていれば、自動で開きます。</p>
+    <a class="button" id="open" href="topick://">アプリで開く</a>
+  </div>
+</main>
+<script>
+  // ?u=ハンドル を受け取り、アプリ (topick://u/ハンドル) を開く
+  (function () {
+    var u = new URLSearchParams(location.search).get("u") || "";
+    u = u.toLowerCase().replace(/^@/, "");
+    if (!/^[a-z0-9_]{3,20}$/.test(u)) return;
+    var link = "topick://u/" + u;
+    document.getElementById("who").textContent = "@" + u;
+    document.getElementById("note").textContent = "topick で @" + u + " さんのページを開きます。開かない時は下のボタンを押してください。";
+    document.getElementById("open").setAttribute("href", link);
+    document.title = "@" + u + " | topick";
+    setTimeout(function () { location.href = link; }, 300);
+  })();
+</script>
+</body>
+</html>

@@ -40,21 +40,6 @@ final class AppRouter {
             if self.chatHidden >= 1 { self.chatRoute = nil }
         }
     }
-    /// 各タブのナビゲーション (空ならタブの最初の画面)
-    var timelinePath = NavigationPath()
-    var messagesPath = NavigationPath()
-    var accountPath = NavigationPath()
-    /// 上部のバーから開くシート
-    var sheet: TabSheet?
-
-    func isRoot(_ tab: AppTab) -> Bool {
-        switch tab {
-        case .timeline: timelinePath.isEmpty
-        case .messages: messagesPath.isEmpty
-        case .account: accountPath.isEmpty
-        case .camera: false
-        }
-    }
     /// 選択中のタブがもう一度タップされた回数 (最上部へ戻る / 更新)
     var reselectCount: [AppTab: Int] = [:]
 
@@ -77,6 +62,7 @@ struct MainTabView: View {
     @State private var router = AppRouter()
     @State private var showAccounts = false
     @State private var lastAccountTap: Date?
+    @State private var linkedUser: LinkedUser?
 
     /// マイページタブのダブルタップ (選択中にもう一度タップ) を検出するための Binding
     private var tabSelection: Binding<AppTab> {
@@ -108,7 +94,6 @@ struct MainTabView: View {
             ZStack {
                 // 下の画面 (タブバーごと) は標準のプッシュのように少し左へずれて暗くなる
                 tabs
-                    .overlay(alignment: .top) { TabTopBar(tab: selection) }
                     .offset(x: -width * 0.3 * shown)
                     .overlay {
                         Color.black.opacity(0.18 * shown)
@@ -134,18 +119,15 @@ struct MainTabView: View {
         .sheet(isPresented: $showAccounts) {
             AccountSwitcherSheet()
         }
-        .sheet(item: $router.sheet) { sheet in
-            switch sheet {
-            case .notifications: NotificationsView()
-            case .topics: TopicsSheet(mode: .today)
-            case .newMessage:
-                NewMessageSheet { friend in
-                    router.sheet = nil
-                    router.openChat(ChatRoute(otherId: friend))
+        .sheet(item: $linkedUser) { LinkedProfileSheet(uid: $0.id) }
+        .onChange(of: session.linkedHandle, initial: true) { _, handle in
+            // リンクから開いた: その人のページを出す
+            guard let handle else { return }
+            session.linkedHandle = nil
+            Task {
+                if let user = try? await UserCache.shared.user(handle: handle) {
+                    linkedUser = LinkedUser(id: user.uid)
                 }
-            case .coins: CoinHistorySheet()
-            case .friends: FriendsView()
-            case .settings: SettingsView()
             }
         }
         .environment(router)
@@ -154,7 +136,7 @@ struct MainTabView: View {
     private var tabs: some View {
         TabView(selection: tabSelection) {
             Tab(value: AppTab.timeline) {
-                TimelineView().tabEntrance(selection == .timeline)
+                TimelineView()
             } label: {
                 Label {
                     Text("タイムライン")
@@ -165,7 +147,7 @@ struct MainTabView: View {
             }
 
             Tab(value: AppTab.messages) {
-                MessagesView().tabEntrance(selection == .messages)
+                MessagesView()
             } label: {
                 Label {
                     Text("メッセージ")
@@ -177,7 +159,7 @@ struct MainTabView: View {
             .badge(session.unreadMessages)
 
             Tab(value: AppTab.account) {
-                AccountView().tabEntrance(selection == .account)
+                AccountView()
             } label: {
                 Label {
                     Text("マイページ")
@@ -310,147 +292,6 @@ enum TabAvatar {
 }
 
 
-/// タブを切り替えた時、ナビのガラスのボタンが浮かび上がり、中身がふわっと切り替わる
-private struct TabEntrance: ViewModifier {
-    let active: Bool
-    @State private var shown = 1.0
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(0.25 + 0.75 * shown)
-            .blur(radius: (1 - shown) * 3)
-            .scaleEffect(0.985 + 0.015 * shown)
-            .onChange(of: active) { _, now in
-                guard now else { return }
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) { shown = 0 }
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { shown = 1 }
-            }
-    }
-}
-
-extension View {
-    func tabEntrance(_ active: Bool) -> some View { modifier(TabEntrance(active: active)) }
-}
-
-
-enum TabSheet: String, Identifiable {
-    case notifications, topics, newMessage, coins, friends, settings
-    var id: String { rawValue }
-}
-
-/// 3つのタブで共通の上部バー。タブを切り替えると、ガラスのボタンが次のタブのボタンへ変形する
-struct TabTopBar: View {
-    let tab: AppTab
-    @Environment(AppRouter.self) private var router
-    @Environment(SessionStore.self) private var session
-    @AppStorage("feedMode") private var mode: FeedMode = .all
-    @Namespace private var glass
-
-    private var atRoot: Bool { router.isRoot(tab) }
-
-    var body: some View {
-        GlassEffectContainer(spacing: 24) {
-            HStack(spacing: 0) {
-                if atRoot && tab == .timeline {
-                    FeedModePicker(mode: $mode)
-                        .fixedSize()
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
-                }
-                if atRoot && tab == .account {
-                    Button {
-                        router.sheet = .coins
-                    } label: {
-                        CoinLabel(count: session.me?.coins ?? 0, plain: true)
-                            .fixedSize()
-                            .padding(.horizontal, 14)
-                            .frame(height: 44)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .glassEffectID("leading", in: glass)
-                    .accessibilityHint("コインとショップを開く")
-                }
-
-                Spacer(minLength: 0)
-
-                if atRoot {
-                    trailing
-                        .id(tab)
-                        .transition(.blurReplace)
-                        .padding(.horizontal, 4)
-                        .frame(height: 44)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .glassEffectID("trailing", in: glass)
-                }
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 44)
-        }
-        .animation(.smooth(duration: 0.38), value: tab)
-        .animation(.smooth(duration: 0.3), value: atRoot)
-    }
-
-    @ViewBuilder
-    private var trailing: some View {
-        HStack(spacing: 0) {
-            switch tab {
-            case .timeline:
-                barButton("bell.fill", label: "通知") { router.sheet = .notifications }
-                    .overlay(alignment: .topTrailing) {
-                        if session.unreadNotifications > 0 {
-                            Circle().fill(Color.brand)
-                                .frame(width: 8, height: 8)
-                                .offset(x: -10, y: 11)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                barButton("doc.questionmark.fill", label: session.extraUnlocked ? "今日のトピック (+α 解放済み)" : "今日のトピック") { router.sheet = .topics }
-                    .overlay(alignment: .topTrailing) {
-                        if session.extraUnlocked {
-                            Text("+α")
-                                .font(.system(size: 9, weight: .heavy))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Color.brand, in: Capsule())
-                                .fixedSize()
-                                .offset(x: -1, y: 5)
-                                .transition(.scale.combined(with: .opacity))
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .animation(.spring(response: 0.4, dampingFraction: 0.6), value: session.extraUnlocked)
-            case .messages:
-                barButton("square.and.pencil", label: "新規メッセージ") { router.sheet = .newMessage }
-            case .account:
-                barButton("person.2.fill", label: "友だち") { router.sheet = .friends }
-                    .overlay(alignment: .topTrailing) {
-                        if !session.incomingRequests.isEmpty {
-                            Circle().fill(.red)
-                                .frame(width: 8, height: 8)
-                                .offset(x: -8, y: 11)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                barButton("gearshape.fill", label: "設定") { router.sheet = .settings }
-            case .camera:
-                EmptyView()
-            }
-        }
-    }
-
-    private func barButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
+struct LinkedUser: Identifiable {
+    let id: String
 }

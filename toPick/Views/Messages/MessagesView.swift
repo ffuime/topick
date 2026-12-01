@@ -11,6 +11,7 @@ struct MessagesView: View {
     @Environment(SessionStore.self) private var session
     @Environment(AppRouter.self) private var router
     @Environment(UserCache.self) private var users
+    @State private var path = NavigationPath()
     @State private var showNew = false
     @State private var hideTarget: Conversation?
 
@@ -21,8 +22,7 @@ struct MessagesView: View {
     }
 
     var body: some View {
-        @Bindable var router = router
-        NavigationStack(path: $router.messagesPath) {
+        NavigationStack(path: $path) {
             Group {
                 if visible.isEmpty {
                     ScrollView {
@@ -47,6 +47,16 @@ struct MessagesView: View {
             }
             .refreshable { await refresh() }
             .navigationTitle("メッセージ")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showNew = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("新規メッセージ")
+                }
+            }
             .navigationDestination(for: ChatRoute.self) { route in
                 ChatView(otherId: route.otherId, initialQuote: route.quote)
             }

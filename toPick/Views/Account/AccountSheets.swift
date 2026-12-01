@@ -299,6 +299,7 @@ struct FriendsView: View {
     @State private var searchError: String?
     @State private var searching = false
     @State private var removingFriend: String?
+    @State private var showQR: ProfileQRSheet.Tab?
 
     var body: some View {
         NavigationStack {
@@ -320,6 +321,16 @@ struct FriendsView: View {
                         }
                     } else if let searchError {
                         Text(searchError).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        showQR = .scan
+                    } label: {
+                        Label("QRコードを読み取る", systemImage: "qrcode.viewfinder")
+                    }
+                    Button {
+                        showQR = .mine
+                    } label: {
+                        Label("自分のQRコード・リンク", systemImage: "qrcode")
                     }
                 } header: {
                     Text("友だちを探す")
@@ -415,6 +426,7 @@ struct FriendsView: View {
             .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
             .task { await users.load(session.friends + session.outgoingRequests.map(\.to)) }
+            .sheet(item: $showQR) { ProfileQRSheet(tab: $0) }
         }
     }
 

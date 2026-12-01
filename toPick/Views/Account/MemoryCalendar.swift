@@ -6,6 +6,9 @@ struct MemoryCalendar: View {
     @State private var month: Date = MemoryCalendar.startOfMonth(for: DayClock.topicDate())
     @State private var cache: [String: [String: [Post]]] = [:]
     @State private var loading = false
+    @State private var dragX: CGFloat = 0
+    /// 次の月へ進んだか (切り替えアニメーションの向き)
+    @State private var forward = true
 
     private static var calendar: Calendar {
         var c = Calendar(identifier: .gregorian)
@@ -80,7 +83,12 @@ struct MemoryCalendar: View {
                     }
                 }
             }
+            .id(key)
+            .transition(.push(from: forward ? .trailing : .leading))
+            .offset(x: dragX)
             .padding(.horizontal, 10)
+            .contentShape(Rectangle())
+            .simultaneousGesture(swipe)
             .overlay {
                 if loading { ProgressView() }
             }
@@ -140,10 +148,36 @@ struct MemoryCalendar: View {
     }
 
     private func shift(_ delta: Int) {
-        if let d = Self.calendar.date(byAdding: .month, value: delta, to: month) {
-            Haptics.tap()
+        guard delta < 0 || !isCurrentMonth,
+              let d = Self.calendar.date(byAdding: .month, value: delta, to: month) else { return }
+        Haptics.tap()
+        forward = delta > 0
+        withAnimation(.smooth(duration: 0.35)) {
+            dragX = 0
             month = d
         }
+    }
+
+    /// 左へスワイプで次の月、右へスワイプで前の月
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { v in
+                let dx = v.translation.width
+                guard abs(dx) > abs(v.translation.height) * 1.3 else { return }
+                // 今月より先へは進めないので、引っぱりを弱める
+                dragX = (dx < 0 && isCurrentMonth) ? dx * 0.25 : dx * 0.6
+            }
+            .onEnded { v in
+                let dx = v.translation.width
+                let predicted = v.predictedEndTranslation.width
+                if (dx < -60 || predicted < -200) && !isCurrentMonth {
+                    shift(1)
+                } else if dx > 60 || predicted > 200 {
+                    shift(-1)
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
+                }
+            }
     }
 
     private func load() async {
