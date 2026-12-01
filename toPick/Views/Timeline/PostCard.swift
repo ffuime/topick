@@ -389,9 +389,8 @@ struct PostCard: View {
 
     /// 直前にしたリアクションをすぐ付ける (ダブルタップ / ボタン長押し)
     private func quickReact() {
-        var emoji = lastReaction
-        // 解放していないスーパーリアクションは使えない
-        if let kind = SuperReaction.from(emoji), !(session.me?.owns(kind.product) ?? false) { emoji = "❤️" }
+        // スーパーリアクションは1回ごとにコインがかかるので、ダブルタップでは使わない
+        let emoji = recentRaw.split(separator: " ").map(String.init).first { !SuperReaction.isSuper($0) } ?? "❤️"
         Haptics.success()
         playBurst(emoji)
         if myReaction != emoji { setReaction(emoji) }
@@ -483,7 +482,7 @@ struct ReactionSheet: View {
 
     @Environment(UserCache.self) private var users
     @Environment(SessionStore.self) private var session
-    @State private var buying: SuperReaction?
+    @State private var sending: SuperReaction?
     @State private var buyMessage: String?
     @State private var custom = ""
     @State private var typing = false
@@ -577,13 +576,13 @@ struct ReactionSheet: View {
         .presentationDetents([.medium, .large])
         .task { await users.load(Array(reactions.keys)) }
         .alert(
-            buying.map { "「\($0.name)」を \($0.price) コインで解放しますか？" } ?? "",
-            isPresented: Binding(get: { buying != nil }, set: { if !$0 { buying = nil } })
+            sending.map { "「\($0.name)」を \(SuperReaction.price) コインで送りますか？" } ?? "",
+            isPresented: Binding(get: { sending != nil }, set: { if !$0 { sending = nil } })
         ) {
-            Button("解放") { buy() }
-            Button("キャンセル", role: .cancel) { buying = nil }
+            Button("送る") { sendSuper() }
+            Button("キャンセル", role: .cancel) { sending = nil }
         } message: {
-            Text("一度解放すると何度でも使えます。所持コイン: \(session.me?.coins ?? 0) 枚")
+            Text("スーパーリアクションは1回ごとにコインを使います。取り消しても戻りません。所持コイン: \(session.me?.coins ?? 0) 枚")
         }
         .alert(buyMessage ?? "", isPresented: Binding(get: { buyMessage != nil }, set: { if !$0 { buyMessage = nil } })) {
             Button("OK") {}
@@ -592,31 +591,26 @@ struct ReactionSheet: View {
 
     private var superSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("スーパーリアクション", systemImage: "sparkles")
-                .font(.subheadline.weight(.bold))
+            HStack {
+                Label("スーパーリアクション", systemImage: "sparkles")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                Text("1回 \(SuperReaction.price) コイン")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 0) {
                 ForEach(SuperReaction.allCases) { kind in
-                    let owned = session.me?.owns(kind.product) ?? false
                     Button {
-                        if owned { choose(kind.value) } else { buying = kind }
+                        Haptics.tap()
+                        sending = kind
                     } label: {
                         VStack(spacing: 4) {
                             SuperReactionIcon(kind: kind)
-                                .frame(width: 40, height: 40)
-                                .saturation(owned ? 1 : 0.3)
-                                .opacity(owned ? 1 : 0.6)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if !owned {
-                                        Image(systemName: "lock.fill")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .padding(3)
-                                            .background(.black.opacity(0.6), in: Circle())
-                                    }
-                                }
-                                .padding(6)
+                                .frame(width: 44, height: 44)
+                                .padding(4)
                                 .background(current == kind.value ? Color.secondary.opacity(0.25) : Color.clear, in: Circle())
-                            Text(owned ? kind.name : "\(kind.price)")
+                            Text(kind.name)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.secondary)
                         }
@@ -628,16 +622,16 @@ struct ReactionSheet: View {
         }
     }
 
-    private func buy() {
-        guard let kind = buying, let me = session.me else { return }
-        buying = nil
-        guard (me.coins ?? 0) >= kind.price else {
-            buyMessage = "コインが足りません (あと \(kind.price - (me.coins ?? 0)) 枚)"
+    private func sendSuper() {
+        guard let kind = sending, let me = session.me else { return }
+        sending = nil
+        guard (me.coins ?? 0) >= SuperReaction.price else {
+            buyMessage = "コインが足りません (あと \(SuperReaction.price - (me.coins ?? 0)) 枚)"
             return
         }
         Task {
             do {
-                try await ShopService.buy(kind.product, me: me)
+                try await ShopService.payForSuperReaction(kind, me: me)
                 Haptics.success()
                 choose(kind.value)
             } catch {

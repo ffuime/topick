@@ -191,37 +191,6 @@ struct ShopView: View {
             .id(ShopSection.frames)
 
             Section {
-                ForEach(SuperReaction.allCases) { kind in
-                    let owned = me?.owns(kind.product) ?? false
-                    HStack(spacing: 14) {
-                        SuperReactionIcon(kind: kind)
-                            .frame(width: 40, height: 40)
-                            .frame(width: 44)
-                        Text(kind.name).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        if owned {
-                            Text("解放済み")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        } else {
-                            priceButton(price: kind.price, disabled: false) {
-                                confirm(kind.product) {
-                                    guard let me else { return }
-                                    try await ShopService.buy(kind.product, me: me)
-                                }
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text("スーパーリアクション")
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerY[.reactions] = $0 }
-            } footer: {
-                Text("投稿のリアクションで使えます。写真の上で大きく弾けます。")
-            }
-            .id(ShopSection.reactions)
-
-            Section {
                 let current = ProfileTheme.from(me?.backdrop)
                 HStack(spacing: 14) {
                     themeSwatch(nil)
@@ -417,7 +386,7 @@ struct ShopView: View {
 
 /// ショップの目次
 enum ShopSection: String, CaseIterable, Identifiable, Hashable {
-    case items, tags, frames, reactions, backdrops, filters
+    case items, tags, frames, backdrops, filters
 
     var id: String { rawValue }
 
@@ -426,7 +395,6 @@ enum ShopSection: String, CaseIterable, Identifiable, Hashable {
         case .items: "アイテム"
         case .tags: "タグ"
         case .frames: "枠"
-        case .reactions: "リアクション"
         case .backdrops: "背景"
         case .filters: "フィルター"
         }
@@ -437,7 +405,6 @@ enum ShopSection: String, CaseIterable, Identifiable, Hashable {
         case .items: "flame.fill"
         case .tags: "number"
         case .frames: "circle.dashed"
-        case .reactions: "sparkles"
         case .backdrops: "photo.fill"
         case .filters: "camera.filters"
         }

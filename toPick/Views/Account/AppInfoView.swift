@@ -55,6 +55,12 @@ struct AppInfoView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+
+            Section("ライセンス") {
+                Text("スーパーリアクションの絵文字: Fluent Emoji (Animated)\nCopyright (c) Microsoft Corporation. MIT License")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .navigationTitle("アプリ情報")
         .navigationBarTitleDisplayMode(.inline)
