@@ -158,16 +158,21 @@ struct CameraScreen: View {
 
             Spacer()
 
-            Button {
-                showTopics = true
-            } label: {
-                Image(systemName: "doc.questionmark.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 44, height: 44)
+            if captured == nil {
+                Button {
+                    showTopics = true
+                } label: {
+                    Image(systemName: "doc.questionmark.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("今日のトピック")
+            } else {
+                // 撮影後はトピックボタンを出さない (中央をそろえるための余白)
+                Color.clear.frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("今日のトピック")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
@@ -390,9 +395,12 @@ struct CameraScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .accessibilityLabel("取り直す")
 
-                withRow
-                    .padding(12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                HStack(spacing: 8) {
+                    withRow
+                    visibilityMenu
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
     }
@@ -430,6 +438,33 @@ struct CameraScreen: View {
         .glassEffect(.regular.interactive(), in: .capsule)
     }
 
+    /// 公開範囲 (非公開アカウントは「友だちのみ」が初期値)。「一緒にいた人」の横のドロップダウン
+    private var visibilityMenu: some View {
+        Menu {
+            Picker("公開範囲", selection: $visibility) {
+                ForEach(PostVisibility.allCases) { v in
+                    Label(v.label, systemImage: v.symbol).tag(v)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: visibility.symbol)
+                Text(visibility.label)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.bold))
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel("公開範囲: \(visibility.label)")
+    }
+
     private var reviewControls: some View {
         VStack(spacing: 12) {
             ScrollView(.horizontal) {
@@ -452,15 +487,6 @@ struct CameraScreen: View {
                 .tint(Color.brand)
                 .padding(.horizontal, 22)
             }
-
-            // 公開範囲 (非公開アカウントは「友だちのみ」が初期値)
-            Picker("公開範囲", selection: $visibility) {
-                ForEach(PostVisibility.allCases) { v in
-                    Label(v.label, systemImage: v.symbol).tag(v)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 22)
 
             Button {
                 send()

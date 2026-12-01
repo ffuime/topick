@@ -9,15 +9,14 @@ struct TimelineView: View {
     @State private var showTopics = false
     @State private var showNotifications = false
     @State private var showExtra = false
-    /// 横スワイプ中の移動量
-    @State private var swipeX: CGFloat = 0
+    /// 横ページングのスクロール位置
+    @State private var page: FeedMode?
 
     var body: some View {
         NavigationStack {
-            GeometryReader { geo in
-                let width = geo.size.width
-                ZStack {
-                    // 2つのフィードを横に並べておき、スクロール位置はそれぞれ保つ
+            // 2つのフィードを横に並べ、標準の横スクロール (ページング) で切り替える
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
                     ForEach(FeedMode.allCases) { m in
                         FeedPage(
                             mode: m,
@@ -25,11 +24,29 @@ struct TimelineView: View {
                             isActive: mode == m,
                             onOpenExtra: { showExtra = true }
                         )
-                        .offset(x: pageOffset(m, width: width))
-                        .allowsHitTesting(mode == m)
+                        .containerRelativeFrame(.horizontal)
+                        .id(m)
                     }
                 }
-                .simultaneousGesture(horizontalSwipe(width: width))
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .scrollPosition(id: $page)
+            .onAppear { page = mode }
+            .onChange(of: page) { _, new in
+                // スワイプでページが変わった
+                if let new, new != mode {
+                    Haptics.tap()
+                    mode = new
+                }
+            }
+            .onChange(of: mode) { _, new in
+                // セグメントのタップでページを移動
+                if page != new {
+                    withAnimation(.smooth(duration: 0.3)) { page = new }
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -94,35 +111,6 @@ struct TimelineView: View {
                 NotificationsView()
             }
         }
-    }
-
-    private func index(_ m: FeedMode) -> Int { FeedMode.allCases.firstIndex(of: m) ?? 0 }
-
-    private func pageOffset(_ m: FeedMode, width: CGFloat) -> CGFloat {
-        CGFloat(index(m) - index(mode)) * width + swipeX
-    }
-
-    /// 「すべて / 友だち」を横スワイプで切り替える
-    private func horizontalSwipe(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 24)
-            .onChanged { value in
-                let dx = value.translation.width
-                guard swipeX != 0 || abs(dx) > abs(value.translation.height) * 1.6 else { return }
-                let atEdge = (mode == .all && dx > 0) || (mode == .friends && dx < 0)
-                swipeX = atEdge ? dx * 0.25 : dx
-            }
-            .onEnded { value in
-                guard swipeX != 0 else { return }
-                let dx = value.predictedEndTranslation.width
-                var next = mode
-                if dx < -width * 0.35, mode == .all { next = .friends }
-                if dx > width * 0.35, mode == .friends { next = .all }
-                if next != mode { Haptics.tap() }
-                withAnimation(.smooth(duration: 0.3)) {
-                    mode = next
-                    swipeX = 0
-                }
-            }
     }
 }
 

@@ -69,7 +69,7 @@ struct MessagesView: View {
             .sheet(isPresented: $showNew) {
                 NewMessageSheet { friend in
                     showNew = false
-                    router.openChat(ChatRoute(otherId: friend))
+                    path.append(ChatRoute(otherId: friend))
                 }
             }
             .alert(
@@ -108,7 +108,7 @@ struct MessagesView: View {
         let pinned = conv.isPinned(by: uid)
 
         Button {
-            router.openChat(ChatRoute(otherId: other))
+            path.append(ChatRoute(otherId: other))
         } label: {
             HStack(spacing: 12) {
                 UserAvatar(id: other, size: 52)
@@ -353,8 +353,6 @@ struct ChatView: View {
                 react(message, emoji: emoji)
             }
         }
-        // メッセージ画面はタブバーの上に重なるように (タブバーは隠す)
-        .toolbar(.hidden, for: .tabBar)
         .task {
             if !quoteApplied {
                 quoteApplied = true

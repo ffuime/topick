@@ -15,22 +15,6 @@ struct CameraRequest: Identifiable {
 @Observable
 final class AppRouter {
     var cameraRequest: CameraRequest?
-    /// トーク画面 (タブバーの上に重ねて表示する)
-    var chatRoute: ChatRoute?
-
-    func openChat(_ route: ChatRoute) {
-        withAnimation(.smooth(duration: 0.38)) { chatRoute = route }
-    }
-
-    func closeChat(animated: Bool = true) {
-        if animated {
-            withAnimation(.smooth(duration: 0.32)) { chatRoute = nil }
-        } else {
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { chatRoute = nil }
-        }
-    }
     /// 選択中のタブがもう一度タップされた回数 (最上部へ戻る / 更新)
     var reselectCount: [AppTab: Int] = [:]
 
@@ -78,16 +62,7 @@ struct MainTabView: View {
 
     var body: some View {
         @Bindable var router = router
-        ZStack {
-            tabs
-            // トーク画面はタブバーごと覆うレイヤーとして重ねる
-            if let route = router.chatRoute {
-                ChatOverlay(route: route)
-                    .id(route)
-                    .transition(.move(edge: .trailing))
-                    .zIndex(1)
-            }
-        }
+        tabs
         .fullScreenCover(item: $router.cameraRequest) { request in
             CameraScreen(initialTopic: request.topic, origin: request.origin)
                 .presentationBackground(.clear)
@@ -149,62 +124,6 @@ struct MainTabView: View {
                 router.openCamera(origin: AppRouter.tabCameraOrigin)
             }
         }
-    }
-}
-
-/// タブバーの上に重なるトーク画面。左端から右へスワイプで戻る
-struct ChatOverlay: View {
-    let route: ChatRoute
-    @Environment(AppRouter.self) private var router
-    @State private var path = NavigationPath()
-    @State private var dragX: CGFloat = 0
-
-    var body: some View {
-        GeometryReader { geo in
-            NavigationStack(path: $path) {
-                ChatView(otherId: route.otherId, initialQuote: route.quote)
-                    .navigationBarBackButtonHidden(true)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                router.closeChat()
-                            } label: {
-                                Image(systemName: "chevron.left")
-                            }
-                            .accessibilityLabel("戻る")
-                        }
-                    }
-                    .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
-                    .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
-                    .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId, initialQuote: $0.quote) }
-            }
-            .background(Color(.systemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: dragX > 0 ? 44 : 0, style: .continuous))
-            .shadow(color: .black.opacity(dragX > 0 ? 0.25 : 0), radius: 24, x: -4)
-            .offset(x: dragX)
-            .simultaneousGesture(backSwipe(width: geo.size.width))
-        }
-        .ignoresSafeArea()
-    }
-
-    private func backSwipe(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { value in
-                guard path.isEmpty, value.startLocation.x < 32 else { return }
-                dragX = max(0, value.translation.width)
-            }
-            .onEnded { value in
-                guard dragX > 0 else { return }
-                if dragX > width * 0.32 || value.predictedEndTranslation.width > width * 0.5 {
-                    withAnimation(.smooth(duration: 0.25)) { dragX = width }
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(240))
-                        router.closeChat(animated: false)
-                    }
-                } else {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { dragX = 0 }
-                }
-            }
     }
 }
 

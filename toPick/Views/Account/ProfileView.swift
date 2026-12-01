@@ -68,6 +68,11 @@ struct ProfileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if isMe {
+                // 所持コインは左上に
+                ToolbarItem(placement: .topBarLeading) {
+                    CoinLabel(count: user?.coins ?? 0)
+                        .padding(.horizontal, 6)
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         showFriends = true
@@ -153,9 +158,6 @@ struct ProfileView: View {
                                 .accessibilityLabel("非公開アカウント")
                         }
                         StreakLabel(count: currentStreak)
-                        if isMe {
-                            CoinLabel(count: user?.coins ?? 0)
-                        }
                     }
                     Text("@\(user?.handle ?? "")")
                         .font(.subheadline)
@@ -266,9 +268,7 @@ struct ProfileView: View {
                         Label("友だち", systemImage: "person.fill.checkmark")
                     }
                     .buttonStyle(.glass)
-                    Button {
-                        router.openChat(ChatRoute(otherId: uid))
-                    } label: {
+                    NavigationLink(value: ChatRoute(otherId: uid)) {
                         Image(systemName: "paperplane.fill")
                     }
                     .buttonStyle(.glass)
