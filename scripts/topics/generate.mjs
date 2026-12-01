@@ -157,12 +157,12 @@ async function migratePosts() {
   if (n) console.log(`migrated ${n} posts`);
 }
 
-// 一覧用の縮小画像 (1080px, 150KB 以下)
+// 一覧用の縮小画像 (1440px, 250KB 以下)
 async function makePreview(buffer) {
-  for (const side of [1080, 900, 720, 560]) {
+  for (const side of [1440, 1200, 1080, 900]) {
     for (let q = 80; q >= 40; q -= 8) {
       const out = await sharp(buffer).rotate().resize(side, side, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: q, mozjpeg: true }).toBuffer();
-      if (out.length <= 150_000) return out;
+      if (out.length <= 250_000) return out;
     }
   }
   throw new Error("preview too large");

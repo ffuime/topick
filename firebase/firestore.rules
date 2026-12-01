@@ -32,6 +32,15 @@ service cloud.firestore {
           || resource.data.friends.toSet().difference(request.resource.data.friends.toSet()) == [me()].toSet()
         );
 
+      // コインの獲得履歴 (本人のみ)
+      match /coinHistory/{rid} {
+        allow read: if signedIn() && me() == uid;
+        allow create: if signedIn() && me() == uid
+          && request.resource.data.amount is int
+          && request.resource.data.amount > 0
+          && request.resource.data.amount <= 10;
+      }
+
       match /notifications/{nid} {
         allow read, delete: if signedIn() && me() == uid;
         allow update: if signedIn() && me() == uid && onlyChanges(['read']);

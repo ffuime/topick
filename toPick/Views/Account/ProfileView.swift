@@ -27,6 +27,7 @@ struct ProfileView: View {
     @State private var showSettings = false
     @State private var confirmUnfriend = false
     @State private var showOthersFriends = false
+    @State private var showCoins = false
 
     private var isMe: Bool { uid == session.uid }
     private var user: AppUser? { isMe ? session.me : users.users[uid] }
@@ -71,9 +72,14 @@ struct ProfileView: View {
             if isMe {
                 // 所持コインは左上に
                 ToolbarItem(placement: .topBarLeading) {
-                    CoinLabel(count: user?.coins ?? 0, plain: true)
-                        .fixedSize()
-                        .padding(.horizontal, 10)
+                    Button {
+                        showCoins = true
+                    } label: {
+                        CoinLabel(count: user?.coins ?? 0, plain: true)
+                            .fixedSize()
+                            .padding(.horizontal, 6)
+                    }
+                    .accessibilityHint("コインの獲得履歴を開く")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
@@ -112,6 +118,7 @@ struct ProfileView: View {
         .sheet(isPresented: $showFriends) { FriendsView() }
         .sheet(isPresented: $showFriendList) { FriendsView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showCoins) { CoinHistorySheet() }
         .navigationDestination(isPresented: $showOthersFriends) {
             UserFriendsList(ids: user?.friends ?? [], name: user?.displayName ?? "")
         }
@@ -608,6 +615,91 @@ struct CoinLabel: View {
         .background(plain ? Color.clear : Color.yellow.opacity(0.2), in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("コイン \(count) 枚")
+    }
+}
+
+/// コインの枚数と獲得履歴
+struct CoinHistorySheet: View {
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @State private var records: [CoinRecord] = []
+    @State private var loaded = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(spacing: 6) {
+                        Image(systemName: "dollarsign.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .orange)
+                            .font(.system(size: 52))
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("\(session.me?.coins ?? 0)")
+                                .font(.system(size: 44, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                            Text("枚")
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("トピックやチャレンジを撮ってコインを集めよう")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+
+                Section("獲得履歴") {
+                    if !loaded {
+                        HStack { Spacer(); ProgressView(); Spacer() }
+                    } else if let error {
+                        Text(error).foregroundStyle(.secondary)
+                    } else if records.isEmpty {
+                        Text("まだコインを獲得していません").foregroundStyle(.secondary)
+                    }
+                    ForEach(records) { r in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(r.reason)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(2)
+                                Text(r.createdAt.formatted(.dateTime.month().day().hour().minute()))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("+\(r.amount)")
+                                .font(.headline.weight(.heavy))
+                                .monospacedDigit()
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+            .refreshable { await load() }
+            .navigationTitle("コイン")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる", systemImage: "xmark") { dismiss() }
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        guard let uid = session.uid else { return }
+        do {
+            records = try await PostService.coinHistory(uid: uid)
+            error = nil
+        } catch {
+            self.error = "履歴を読み込めませんでした"
+        }
+        loaded = true
     }
 }
 

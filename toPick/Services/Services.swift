@@ -79,7 +79,16 @@ enum PostService {
             }
         }
         userUpdate["doneTopicIds"] = done
-        if coins > 0 { userUpdate["coins"] = FieldValue.increment(Int64(coins)) }
+        if coins > 0, let topic {
+            userUpdate["coins"] = FieldValue.increment(Int64(coins))
+            let kind = topic.level == .challenge ? "チャレンジ" : topic.level.label
+            batch.setData([
+                "amount": coins,
+                "reason": "\(kind)「\(topic.title)」",
+                "postId": ref.documentID,
+                "createdAt": Timestamp(date: .now),
+            ], forDocument: FS.users.document(uid).collection("coinHistory").document())
+        }
         batch.updateData(userUpdate, forDocument: FS.users.document(uid))
         try await batch.commit()
 
@@ -101,6 +110,15 @@ enum PostService {
         guard let snap = try? await FS.db.collection("postImages").document(id).getDocument(),
               let data = snap.data()?["image"] as? Data else { return nil }
         return ImageCache.shared.image(for: key, data: data)
+    }
+
+    /// コインの獲得履歴 (新しい順)
+    static func coinHistory(uid: String) async throws -> [CoinRecord] {
+        let snap = try await FS.users.document(uid).collection("coinHistory")
+            .order(by: "createdAt", descending: true)
+            .limit(to: 100)
+            .getDocuments()
+        return snap.documents.compactMap { try? $0.data(as: CoinRecord.self) }
     }
 
     static func setVisibility(postId: String, _ visibility: PostVisibility) async throws {

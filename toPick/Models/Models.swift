@@ -162,6 +162,15 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var reactions: [String: String]?
 }
 
+/// コインの獲得履歴
+struct CoinRecord: Codable, Identifiable, Hashable {
+    @DocumentID var id: String?
+    var amount: Int
+    var reason: String
+    var postId: String?
+    var createdAt: Date
+}
+
 struct AppNotification: Codable, Identifiable, Hashable {
     @DocumentID var id: String?
     var type: String
