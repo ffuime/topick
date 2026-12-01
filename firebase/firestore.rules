@@ -24,6 +24,7 @@ service cloud.firestore {
       // 本人は handle 以外を更新可能
       allow update: if signedIn() && me() == uid
         && request.resource.data.handle == resource.data.handle;
+      allow delete: if signedIn() && me() == uid;
       // 他人は friends に「自分」を追加/削除するだけ可能 (追加は申請が存在する場合のみ)
       allow update: if signedIn() && me() != uid && onlyChanges(['friends'])
         && (
@@ -37,8 +38,10 @@ service cloud.firestore {
         allow read: if signedIn() && me() == uid;
         allow create: if signedIn() && me() == uid
           && request.resource.data.amount is int
-          && request.resource.data.amount > 0
+          && request.resource.data.amount != 0
+          && request.resource.data.amount >= -100
           && request.resource.data.amount <= 10;
+        allow delete: if signedIn() && me() == uid;
       }
 
       match /notifications/{nid} {
@@ -64,7 +67,9 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.from == me() || resource.data.to == me());
       allow create: if signedIn() && request.resource.data.from == me()
         && rid == me() + '_' + request.resource.data.to
-        && request.resource.data.to != me();
+        && request.resource.data.to != me()
+        // ブロックされている相手には申請できない
+        && !(me() in get(/databases/$(database)/documents/users/$(request.resource.data.to)).data.get('blocked', []));
       allow delete: if signedIn() && (resource.data.from == me() || resource.data.to == me());
     }
 
@@ -87,7 +92,7 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.authorId == me()
         && request.resource.data.image is bytes
         && request.resource.data.image.size() < 1000000;
-      allow delete: if signedIn() && resource.data.authorId == me();
+      allow delete: if signedIn() && (resource == null || resource.data.authorId == me());
     }
 
     match /posts/{postId} {
@@ -134,11 +139,16 @@ service cloud.firestore {
         && request.resource.data.members.size() == 2;
       allow update: if signedIn() && me() in resource.data.members
         && request.resource.data.members == resource.data.members;
+      // アカウント削除時に会話ごと消す
+      allow delete: if signedIn() && me() in resource.data.members;
 
       match /messages/{mid} {
         allow read: if signedIn() && me() in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
         allow create: if signedIn() && request.resource.data.senderId == me()
-          && me() in getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members;
+          && me() in getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members
+          // ブロックされている相手には送れない
+          && !(me() in get(/databases/$(database)/documents/users/$(getAfter(/databases/$(database)/documents/conversations/$(cid)).data.members.removeAll([me()])[0])).data.get('blocked', []));
+        allow delete: if signedIn() && me() in get(/databases/$(database)/documents/conversations/$(cid)).data.members;
         // 絵文字リアクション: メンバーが自分のキーだけ変更できる
         allow update: if signedIn()
           && me() in get(/databases/$(database)/documents/conversations/$(cid)).data.members

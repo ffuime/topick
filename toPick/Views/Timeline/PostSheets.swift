@@ -24,7 +24,7 @@ struct CommentsSheet: View {
                 } else if comments.isEmpty {
                     ContentUnavailableView("コメントはまだありません", systemImage: "message", description: Text("最初のコメントを書いてみましょう"))
                 } else {
-                    List(comments) { c in
+                    List(comments.filter { !session.isBlocked($0.authorId) }) { c in
                         HStack(alignment: .top, spacing: 10) {
                             UserAvatar(id: c.authorId, size: 34)
                             VStack(alignment: .leading, spacing: 3) {
@@ -36,6 +36,21 @@ struct CommentsSheet: View {
                                 }
                                 Text(c.text)
                                     .font(.body)
+                            }
+                            Spacer(minLength: 4)
+                            if canReplyByMessage(c) {
+                                // 自分の投稿へのコメントには、メッセージで返信できる
+                                Button {
+                                    replyByMessage(c)
+                                } label: {
+                                    Label("返信", systemImage: "paperplane.fill")
+                                        .font(.caption.weight(.bold))
+                                        .labelStyle(.titleAndIcon)
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .tint(Color.brand)
+                                .accessibilityLabel("メッセージで返信")
                             }
                         }
                         .listRowSeparator(.hidden)
@@ -80,6 +95,7 @@ struct CommentsSheet: View {
                 ChatView(otherId: route.otherId, initialQuote: route.quote)
             }
             .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+            .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
         .presentationDetents([.medium, .large])
@@ -452,6 +468,7 @@ struct NotificationsView: View {
                 }
             }
             .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+            .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
         .task {

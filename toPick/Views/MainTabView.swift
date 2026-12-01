@@ -194,6 +194,7 @@ struct ChatOverlay: View {
                     }
                 }
                 .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+                .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
                 .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
                 .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId, initialQuote: $0.quote) }
         }

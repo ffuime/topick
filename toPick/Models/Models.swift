@@ -21,6 +21,16 @@ struct AppUser: Codable, Identifiable, Hashable {
     var coins: Int?
     /// チャレンジID -> 撮影枚数
     var challengeCounts: [String: Int]?
+    /// ブロック・ミュートしているユーザー
+    var blocked: [String]?
+    var muted: [String]?
+    /// コインで買ったもの (tag.xxx / frame.xxx / filter.xxx)
+    var owned: [String]?
+    /// 使用中のタグデザイン・プロフィール枠
+    var tagStyle: String?
+    var frame: String?
+    /// ストリーク保護の所持数
+    var streakFreezes: Int?
 
     var uid: String { id ?? "" }
     var privateAccount: Bool { isPrivate ?? false }
@@ -113,6 +123,8 @@ struct Post: Codable, Identifiable, Hashable {
     var visibility: String?
     /// 閲覧できるユーザー (投稿者 + 投稿時点の友だち)
     var allowedIds: [String]?
+    /// 投稿時のタグデザイン
+    var tagStyle: String? = nil
 
     var postVisibility: PostVisibility { PostVisibility(rawValue: visibility ?? "public") ?? .public }
 
@@ -211,6 +223,7 @@ enum AppError: LocalizedError {
     case requiresRecentLogin
     case needsPassword
     case passwordMismatch
+    case notEnoughCoins
 
     var errorDescription: String? {
         switch self {
@@ -228,6 +241,7 @@ enum AppError: LocalizedError {
         case .requiresRecentLogin: "安全のため、いったんログインし直してから操作してください。"
         case .needsPassword: "先にパスワードを設定してください。"
         case .passwordMismatch: "確認用のパスワードが一致しません。"
+        case .notEnoughCoins: "コインが足りません。"
         }
     }
 }

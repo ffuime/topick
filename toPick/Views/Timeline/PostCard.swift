@@ -67,12 +67,21 @@ struct PostCard: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if post.showTag, let title = post.topicTitle {
-                    TopicTag(title: title)
-                        .padding(.leading, 16)
-                        .padding(.bottom, 44)
-                        .padding(.trailing, 76)
-                        .hideable(hidden, anchor: .bottomLeading)
-                        .allowsHitTesting(false)
+                    Group {
+                        if let topicId = post.topicId {
+                            // タップで同じトピックの写真一覧へ
+                            NavigationLink(value: TopicRoute(id: topicId, title: title, difficulty: post.topicDifficulty)) {
+                                TopicTag(title: title, style: TagStyle.from(post.tagStyle))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            TopicTag(title: title, style: TagStyle.from(post.tagStyle))
+                        }
+                    }
+                    .padding(.leading, 16)
+                    .padding(.bottom, 44)
+                    .padding(.trailing, 76)
+                    .hideable(hidden, anchor: .bottomLeading)
                 }
             }
             .overlay(alignment: .bottomTrailing) {

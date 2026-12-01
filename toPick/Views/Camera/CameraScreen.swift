@@ -32,6 +32,11 @@ struct CameraScreen: View {
     @State private var visibility: PostVisibility = .public
     @State private var visibilityInitialized = false
     @State private var earnedCoins: Int?
+    @State private var filter: PhotoFilter = .none
+    @State private var filtered: UIImage?
+    @State private var filterThumbs: [PhotoFilter: UIImage] = [:]
+    @State private var lockedFilter: PhotoFilter?
+    @State private var filterMessage: String?
 
     init(initialTopic: Topic?, origin: UnitPoint = UnitPoint(x: 0.5, y: 0.5)) {
         self.initialTopic = initialTopic
@@ -184,7 +189,7 @@ struct CameraScreen: View {
             .aspectRatio(3.0 / 4.0, contentMode: .fit)
             .overlay {
                 if let captured {
-                    Image(uiImage: captured)
+                    Image(uiImage: filtered ?? captured)
                         .resizable()
                         .scaledToFill()
                         .contentShape(Rectangle())
@@ -371,7 +376,7 @@ struct CameraScreen: View {
 
             // タグ
             if showTag, let topic = selectedTopic, !editingCaption {
-                TopicTag(title: topic.title)
+                TopicTag(title: topic.title, style: TagStyle.from(session.me?.tagStyle))
                     .padding(.leading, 16)
                     .padding(.bottom, 92)
                     .padding(.trailing, 60)
@@ -467,6 +472,8 @@ struct CameraScreen: View {
 
     private var reviewControls: some View {
         VStack(spacing: 12) {
+            filterStrip
+
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     topicChip(nil)
@@ -511,6 +518,115 @@ struct CameraScreen: View {
             .padding(.horizontal, 16)
         }
         .foregroundStyle(.white)
+    }
+
+    // MARK: - Filters
+
+    private var filterStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(PhotoFilter.allCases) { f in
+                    filterChip(f)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollIndicators(.hidden)
+        .alert(
+            lockedFilter.map { "「\($0.name)」を \($0.price) コインで解放しますか？" } ?? "",
+            isPresented: Binding(get: { lockedFilter != nil }, set: { if !$0 { lockedFilter = nil } })
+        ) {
+            Button("解放") { unlock() }
+            Button("キャンセル", role: .cancel) { lockedFilter = nil }
+        } message: {
+            Text("所持コイン: \(session.me?.coins ?? 0) 枚")
+        }
+        .alert(filterMessage ?? "", isPresented: Binding(get: { filterMessage != nil }, set: { if !$0 { filterMessage = nil } })) {
+            Button("OK") {}
+        }
+    }
+
+    private func filterChip(_ f: PhotoFilter) -> some View {
+        let owned = session.me?.owns(f.product) ?? (f.price == 0)
+        let selected = filter == f
+        return Button {
+            Haptics.tap()
+            if owned { select(f) } else { lockedFilter = f }
+        } label: {
+            VStack(spacing: 4) {
+                Color.black
+                    .frame(width: 46, height: 60)
+                    .overlay {
+                        if let thumb = filterThumbs[f] {
+                            Image(uiImage: thumb).resizable().scaledToFill()
+                        }
+                    }
+                    .overlay {
+                        if !owned {
+                            ZStack {
+                                Color.black.opacity(0.45)
+                                VStack(spacing: 2) {
+                                    Image(systemName: "lock.fill").font(.system(size: 11, weight: .bold))
+                                    Text("\(f.price)").font(.system(size: 10, weight: .heavy)).monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(selected ? Color.brand : .clear, lineWidth: 2.5)
+                    }
+                Text(f.name)
+                    .font(.system(size: 10, weight: selected ? .bold : .medium))
+                    .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(owned ? f.name : "\(f.name) (\(f.price) コインで解放)")
+    }
+
+    private func select(_ f: PhotoFilter) {
+        filter = f
+        guard let captured else { return }
+        if f == .none {
+            withAnimation(.smooth(duration: 0.2)) { filtered = nil }
+            return
+        }
+        Task {
+            let out = await Task.detached(priority: .userInitiated) { f.apply(captured) }.value
+            if filter == f { withAnimation(.smooth(duration: 0.2)) { filtered = out } }
+        }
+    }
+
+    private func unlock() {
+        guard let f = lockedFilter, let me = session.me else { return }
+        lockedFilter = nil
+        guard (me.coins ?? 0) >= f.price else {
+            filterMessage = "コインが足りません (あと \(f.price - (me.coins ?? 0)) 枚)"
+            return
+        }
+        Task {
+            do {
+                try await ShopService.buy(f.product, me: me)
+                Haptics.success()
+                select(f)
+            } catch {
+                filterMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func makeFilterThumbs(_ image: UIImage) {
+        Task {
+            let thumbs = await Task.detached(priority: .utility) { () -> [PhotoFilter: UIImage] in
+                let small = ImageCodec.resize(image, maxSide: 180)
+                var out: [PhotoFilter: UIImage] = [:]
+                for f in PhotoFilter.allCases { out[f] = f.apply(small) }
+                return out
+            }.value
+            filterThumbs = thumbs
+        }
     }
 
     private func topicChip(_ topic: Topic?) -> some View {
@@ -607,7 +723,11 @@ struct CameraScreen: View {
             try? await Task.sleep(for: .milliseconds(80))
             withAnimation(.easeOut(duration: 0.2)) { blink = false }
             if let image {
+                filter = .none
+                filtered = nil
+                filterThumbs = [:]
                 withAnimation(.smooth) { captured = image }
+                makeFilterThumbs(image)
                 camera.stop()
             } else {
                 errorMessage = "撮影に失敗しました。もう一度お試しください。"
@@ -618,6 +738,8 @@ struct CameraScreen: View {
 
     private func retake() {
         Haptics.tap()
+        filter = .none
+        filtered = nil
         withAnimation(.smooth) {
             captured = nil
             caption = ""
@@ -635,7 +757,8 @@ struct CameraScreen: View {
     }
 
     private func send() {
-        guard let image = captured, let me = session.me else { return }
+        guard let original = captured, let me = session.me else { return }
+        let image = filter == .none ? original : (filtered ?? filter.apply(original))
         finishCaption()
         sending = true
         Task {

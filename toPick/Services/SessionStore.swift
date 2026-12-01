@@ -51,6 +51,45 @@ final class SessionStore {
     }
 
     var friends: [String] { me?.friends ?? [] }
+    /// アカウント削除中 (プロフィール文書を作り直さないため)
+    @ObservationIgnored private var deleting = false
+
+    /// 自分がブロックしている、または相手にブロックされている
+    func isBlocked(_ other: String) -> Bool {
+        guard let me, let uid, other != uid else { return false }
+        if (me.blocked ?? []).contains(other) { return true }
+        return (UserCache.shared.users[other]?.blocked ?? []).contains(uid)
+    }
+
+    /// タイムラインなどに出さない (ブロック or ミュート)
+    func isHidden(_ other: String) -> Bool {
+        isBlocked(other) || (me?.muted ?? []).contains(other)
+    }
+
+    /// アカウントを削除する (データ → ログイン情報の順)
+    func deleteAccount(password: String) async throws {
+        guard let user = FirebaseContext.auth.currentUser, let me, let uid else { throw AppError.notSignedIn }
+        if !user.isAnonymous, let email = user.email {
+            do {
+                let credential = EmailAuthProvider.credential(withEmail: email, password: password)
+                try await user.reauthenticate(with: credential)
+            } catch let error as NSError {
+                throw Self.mapAuthError(error)
+            }
+        }
+        deleting = true
+        teardown()
+        do {
+            try await AccountWiper.wipe(uid: uid, me: me)
+            try await user.delete()
+        } catch let error as NSError {
+            deleting = false
+            listenMe(uid)
+            throw Self.mapAuthError(error)
+        }
+        deleting = false
+        signOut()
+    }
 
     /// 今日の通常トピック (易・中・難) をすべて撮影したか
     var regularTopicsDone: Bool {
@@ -365,6 +404,7 @@ final class SessionStore {
 
     /// ログイン済みだがプロフィール文書が無い時: 疑似メールならハンドルから作る。それ以外はログアウト
     private func ensureProfileDocument() {
+        guard !deleting else { return }
         guard let user = FirebaseContext.auth.currentUser, let uid else { return }
         guard let email = user.email, let handle = Self.handle(fromPseudo: email) else {
             try? FirebaseContext.auth.signOut()

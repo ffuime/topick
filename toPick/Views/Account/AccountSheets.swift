@@ -411,6 +411,7 @@ struct FriendsView: View {
                 }
             }
             .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+            .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
             .task { await users.load(session.friends + session.outgoingRequests.map(\.to)) }
         }
@@ -453,6 +454,7 @@ struct SettingsView: View {
     @State private var showRecovery = false
     @State private var confirmSignOut = false
     @State private var showAccounts = false
+    @State private var showDelete = false
 
     var body: some View {
         NavigationStack {
@@ -492,6 +494,11 @@ struct SettingsView: View {
                         Label("非公開アカウント", systemImage: "lock.fill")
                     }
                     .tint(Color.brand)
+                    NavigationLink {
+                        BlockedUsersView()
+                    } label: {
+                        Label("ブロック・ミュート", systemImage: "hand.raised.fill")
+                    }
                 } header: {
                     Text("プライバシー")
                 } footer: {
@@ -525,6 +532,10 @@ struct SettingsView: View {
                 Section {
                     Button("ログアウト", role: .destructive) { confirmSignOut = true }
                 }
+
+                Section {
+                    Button("アカウントを削除", role: .destructive) { showDelete = true }
+                }
             }
             .navigationTitle("設定")
             .navigationBarTitleDisplayMode(.inline)
@@ -537,6 +548,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showAccounts) { AccountSwitcherSheet() }
             .sheet(isPresented: $showPassword) { PasswordSettingSheet() }
             .sheet(isPresented: $showRecovery) { RecoveryEmailSheet() }
+            .sheet(isPresented: $showDelete) { DeleteAccountView() }
             .alert(
                 session.isAnonymous ? "パスワード未設定のままログアウトすると、このアカウントには二度とログインできません。" : "ログアウトしますか？",
                 isPresented: $confirmSignOut

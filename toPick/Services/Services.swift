@@ -38,7 +38,8 @@ enum PostService {
             reactions: [:],
             commentCount: 0,
             visibility: visibility.rawValue,
-            allowedIds: Array(Set([uid] + me.friends))
+            allowedIds: Array(Set([uid] + me.friends)),
+            tagStyle: topic != nil && showTag ? me.tagStyle : nil
         )
         let ref = FS.posts.document()
         let batch = FS.db.batch()
@@ -53,18 +54,29 @@ enum PostService {
 
         // 連続投稿日数・達成トピック
         var streak = me.streak
+        var usedFreezes = 0
         if me.lastPostDate == today {
             // 同日: 変化なし
         } else if me.lastPostDate == DayClock.date(byAdding: -1) {
             streak += 1
         } else {
-            streak = 1
+            // ストリーク保護で、撮り忘れた日を埋める
+            if me.lastPostDate == DayClock.date(byAdding: -2), me.freezes >= 1 {
+                streak += 1
+                usedFreezes = 1
+            } else if me.lastPostDate == DayClock.date(byAdding: -3), me.freezes >= 2 {
+                streak += 1
+                usedFreezes = 2
+            } else {
+                streak = 1
+            }
         }
         var done = me.doneTopicIds.filter { $0.hasPrefix(today) }
         var coins = 0
         var userUpdate: [String: Any] = [
             "postCount": FieldValue.increment(Int64(1)),
             "streak": max(streak, 1),
+            "streakFreezes": FieldValue.increment(Int64(-usedFreezes)),
             "lastPostDate": today,
         ]
         if let topic {
@@ -182,6 +194,41 @@ enum PostService {
         return saved
     }
 
+    /// 同じトピックの投稿 (公開 + 自分が見られる友だち限定)
+    static func topicPosts(topicId: String, viewer: String) async throws -> [Post] {
+        // 等価条件だけのクエリなので複合インデックスは不要。並べ替えは端末で行う
+        async let pub = FS.posts
+            .whereField("topicId", isEqualTo: topicId)
+            .whereField("visibility", isEqualTo: "public")
+            .limit(to: 120)
+            .getDocuments()
+        async let mine = FS.posts
+            .whereField("topicId", isEqualTo: topicId)
+            .whereField("allowedIds", arrayContains: viewer)
+            .limit(to: 120)
+            .getDocuments()
+        var seen = Set<String>()
+        var result: [Post] = []
+        for doc in try await pub.documents + mine.documents {
+            guard !seen.contains(doc.documentID), let p = try? doc.data(as: Post.self) else { continue }
+            seen.insert(doc.documentID)
+            result.append(p)
+        }
+        return result.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// 自分の投稿を期間で取得 (思い出カレンダー用)
+    static func posts(of uid: String, from start: Date, to end: Date) async throws -> [Post] {
+        let snap = try await FS.posts
+            .whereField("authorId", isEqualTo: uid)
+            .whereField("createdAt", isGreaterThanOrEqualTo: Timestamp(date: start))
+            .whereField("createdAt", isLessThan: Timestamp(date: end))
+            .order(by: "createdAt", descending: true)
+            .limit(to: 150)
+            .getDocuments()
+        return snap.documents.compactMap { try? $0.data(as: Post.self) }
+    }
+
     /// プロフィールの投稿一覧。見られる範囲 (自分 / 友だち / 公開のみ) で絞る
     static func userPosts(_ uid: String, viewer: String, isFriend: Bool, after: DocumentSnapshot?, limit: Int = 12) async throws -> ([Post], DocumentSnapshot?) {
         var q: Query = FS.posts.whereField("authorId", isEqualTo: uid)
@@ -258,11 +305,82 @@ enum FriendService {
         try? await FS.db.collection("friendRequests").document(id).delete()
     }
 
+    /// ブロック: 友だちを解除し、申請も取り消す
+    static func block(_ other: String, me: String, isFriend: Bool) async throws {
+        try await FS.users.document(me).updateData([
+            "blocked": FieldValue.arrayUnion([other]),
+            "muted": FieldValue.arrayRemove([other]),
+        ])
+        if isFriend { try? await remove(friend: other, me: me) }
+        try? await FS.db.collection("friendRequests").document(requestId(from: me, to: other)).delete()
+        try? await FS.db.collection("friendRequests").document(requestId(from: other, to: me)).delete()
+    }
+
+    static func unblock(_ other: String, me: String) async throws {
+        try await FS.users.document(me).updateData(["blocked": FieldValue.arrayRemove([other])])
+    }
+
+    static func setMuted(_ other: String, _ muted: Bool, me: String) async throws {
+        try await FS.users.document(me).updateData([
+            "muted": muted ? FieldValue.arrayUnion([other]) : FieldValue.arrayRemove([other]),
+        ])
+    }
+
     static func remove(friend: String, me: String) async throws {
         let batch = FS.db.batch()
         batch.updateData(["friends": FieldValue.arrayRemove([friend])], forDocument: FS.users.document(me))
         batch.updateData(["friends": FieldValue.arrayRemove([me])], forDocument: FS.users.document(friend))
         try await batch.commit()
+    }
+}
+
+// MARK: - Account deletion
+
+enum AccountWiper {
+    /// アカウントのデータをすべて削除する (Auth の削除は呼び出し側)
+    static func wipe(uid: String, me: AppUser) async throws {
+        let db = FS.db
+        // 投稿と原寸画像
+        let posts = try await FS.posts.whereField("authorId", isEqualTo: uid).getDocuments()
+        for doc in posts.documents {
+            try? await db.collection("postImages").document(doc.documentID).delete()
+            try await doc.reference.delete()
+        }
+        // メッセージ (会話ごと削除)
+        let convs = try await FS.conversations.whereField("members", arrayContains: uid).getDocuments()
+        for conv in convs.documents {
+            let msgs = try await conv.reference.collection("messages").getDocuments()
+            try await deleteAll(msgs.documents)
+            try await conv.reference.delete()
+        }
+        // 友だち
+        for friend in me.friends {
+            try? await FS.users.document(friend).updateData(["friends": FieldValue.arrayRemove([uid])])
+        }
+        // 友だち申請
+        for field in ["from", "to"] {
+            if let snap = try? await db.collection("friendRequests").whereField(field, isEqualTo: uid).getDocuments() {
+                try? await deleteAll(snap.documents)
+            }
+        }
+        // 通知・コイン履歴
+        for sub in ["notifications", "coinHistory"] {
+            if let snap = try? await FS.users.document(uid).collection(sub).getDocuments() {
+                try? await deleteAll(snap.documents)
+            }
+        }
+        try? await db.collection("handles").document(me.handle).delete()
+        try await FS.users.document(uid).delete()
+    }
+
+    private static func deleteAll(_ docs: [QueryDocumentSnapshot]) async throws {
+        var index = 0
+        while index < docs.count {
+            let batch = FS.db.batch()
+            for doc in docs[index..<min(index + 400, docs.count)] { batch.deleteDocument(doc.reference) }
+            try await batch.commit()
+            index += 400
+        }
     }
 }
 

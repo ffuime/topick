@@ -95,6 +95,7 @@ struct TimelineView: View {
             .navigationDestination(for: UserRoute.self) { route in
                 ProfileView(uid: route.id)
             }
+            .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
             .navigationDestination(for: PostRoute.self) { route in
                 PostDetailView(postId: route.id)
             }
@@ -146,6 +147,7 @@ struct FeedPage: View {
 
                     LazyVStack(spacing: 18) {
                         ForEach($feed.posts) { $post in
+                            if !session.isHidden(post.authorId) {
                             PostCard(post: $post) {
                                 feed.remove(post.id)
                             }
@@ -153,6 +155,7 @@ struct FeedPage: View {
                                 if post.id == feed.posts.last?.id {
                                     Task { await feed.loadMore(session: session) }
                                 }
+                            }
                             }
                         }
                     }

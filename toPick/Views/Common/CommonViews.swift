@@ -6,6 +6,17 @@ struct AvatarView: View {
     var size: CGFloat = 40
 
     var body: some View {
+        let frame = AvatarFrame.from(user?.frame)
+        core(size: frame == nil ? size : size * 0.8)
+            .frame(width: size, height: size)
+            .overlay {
+                if let frame {
+                    Circle().strokeBorder(frame.style, lineWidth: max(2, size * 0.06))
+                }
+            }
+    }
+
+    private func core(size: CGFloat) -> some View {
         ZStack {
             if let id = user?.id,
                let img = ImageCache.shared.image(for: "avatar-\(id)-\(user?.avatar?.count ?? 0)", data: user?.avatar) {
@@ -82,15 +93,23 @@ struct DifficultyBadge: View {
 struct TopicTag: View {
     let title: String
     var fontSize: CGFloat = 22
+    var style: TagStyle = .classic
 
     var body: some View {
         Text("#\(title)")
-            .font(.system(size: fontSize, weight: .heavy))
-            .foregroundStyle(.black)
+            .font(.system(size: fontSize, weight: .heavy, design: style.design))
+            .foregroundStyle(style.foreground)
+            .shadow(color: style == .neon ? style.foreground.opacity(0.8) : .clear, radius: 6)
             .lineLimit(1)
             .padding(.horizontal, fontSize * 0.55)
             .padding(.vertical, fontSize * 0.28)
-            .background(.white)
+            .background(style.background, in: RoundedRectangle(cornerRadius: fontSize * style.cornerRatio, style: .continuous))
+            .overlay {
+                if style == .sticker {
+                    RoundedRectangle(cornerRadius: fontSize * style.cornerRatio, style: .continuous)
+                        .strokeBorder(.white, lineWidth: 2)
+                }
+            }
             .rotationEffect(.degrees(-3.5))
     }
 }

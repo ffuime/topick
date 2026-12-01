@@ -8,6 +8,7 @@ struct AccountView: View {
         NavigationStack {
             ProfileView(uid: session.uid ?? "")
                 .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+                .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
                 .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
     }
@@ -28,6 +29,8 @@ struct ProfileView: View {
     @State private var confirmUnfriend = false
     @State private var showOthersFriends = false
     @State private var showCoins = false
+    @State private var confirmBlock = false
+    @State private var showCalendar = false
 
     private var isMe: Bool { uid == session.uid }
     private var user: AppUser? { isMe ? session.me : users.users[uid] }
@@ -100,7 +103,48 @@ struct ProfileView: View {
                     }
                     .accessibilityLabel("設定")
                 }
+            } else if session.uid != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        let muted = (session.me?.muted ?? []).contains(uid)
+                        Button {
+                            guard let me = session.uid else { return }
+                            Haptics.tap()
+                            Task { try? await FriendService.setMuted(uid, !muted, me: me) }
+                        } label: {
+                            Label(muted ? "ミュートを解除" : "ミュート", systemImage: muted ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        }
+                        if blockedByMe {
+                            Button {
+                                guard let me = session.uid else { return }
+                                Task { try? await FriendService.unblock(uid, me: me) }
+                            } label: {
+                                Label("ブロックを解除", systemImage: "hand.raised.slash.fill")
+                            }
+                        } else {
+                            Button(role: .destructive) {
+                                confirmBlock = true
+                            } label: {
+                                Label("ブロック", systemImage: "hand.raised.fill")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("その他")
+                }
             }
+        }
+        .alert("@\(user?.handle ?? "") をブロックしますか？", isPresented: $confirmBlock) {
+            Button("ブロック", role: .destructive) {
+                guard let me = session.uid else { return }
+                Haptics.tap()
+                let isFriend = session.friends.contains(uid)
+                Task { try? await FriendService.block(uid, me: me, isFriend: isFriend) }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("友だちは解除され、お互いの投稿が見えなくなります。メッセージや友だち申請も届かなくなります。相手には知らされません。")
         }
         .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId, initialQuote: $0.quote) }
         .refreshable { await reload() }
@@ -231,12 +275,10 @@ struct ProfileView: View {
         .fixedSize()
     }
 
-    /// 前日以前に途切れていたら 0 とみなす
-    private var currentStreak: Int {
-        guard let u = user, let last = u.lastPostDate else { return 0 }
-        if last == DayClock.topicDate() || last == DayClock.date(byAdding: -1) { return u.streak }
-        return 0
-    }
+    /// 前日以前に途切れていたら 0 とみなす (ストリーク保護を考慮)
+    private var currentStreak: Int { user?.currentStreak ?? 0 }
+
+    private var blockedByMe: Bool { (session.me?.blocked ?? []).contains(uid) }
 
     private func statText(_ label: String, _ value: Int) -> some View {
         HStack(spacing: 5) {
@@ -268,6 +310,12 @@ struct ProfileView: View {
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
             .fixedSize()
+        } else if session.isBlocked(uid) {
+            if blockedByMe {
+                Label("ブロック中", systemImage: "hand.raised.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
         } else if let me = session.uid {
             let isFriend = session.friends.contains(uid)
             let sent = session.outgoingRequests.contains { $0.to == uid }
@@ -393,10 +441,34 @@ struct ProfileView: View {
 
     private var grid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("投稿")
-                .font(.headline)
-                .padding(.horizontal, 20)
-            if lockedForMe {
+            HStack {
+                Text(showCalendar ? "カレンダー" : "投稿")
+                    .font(.headline)
+                    .contentTransition(.opacity)
+                Spacer()
+                if isMe {
+                    Picker("表示", selection: $showCalendar.animation(.smooth)) {
+                        Image(systemName: "square.grid.3x3.fill").tag(false)
+                        Image(systemName: "calendar").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 110)
+                    .accessibilityLabel("投稿とカレンダーの切り替え")
+                }
+            }
+            .padding(.horizontal, 20)
+            if isMe && showCalendar {
+                MemoryCalendar(uid: uid)
+            } else if session.isBlocked(uid) && !isMe {
+                VStack(spacing: 8) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.title2)
+                    Text(blockedByMe ? "ブロックしています" : "このユーザーの投稿は表示できません")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 30)
+            } else if lockedForMe {
                 VStack(spacing: 8) {
                     Image(systemName: "lock.fill")
                         .font(.title2)
@@ -415,6 +487,7 @@ struct ProfileView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 30)
             }
+            if !(isMe && showCalendar) && !session.isBlocked(uid) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                 ForEach(posts) { post in
                     NavigationLink(value: PostRoute(id: post.id ?? "")) {
@@ -442,6 +515,7 @@ struct ProfileView: View {
             }
             .padding(.horizontal, 10)
             if loading { ProgressView().frame(maxWidth: .infinity).padding() }
+            }
         }
     }
 
@@ -650,6 +724,12 @@ struct CoinHistorySheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
+                    NavigationLink {
+                        ShopView()
+                    } label: {
+                        Label("ショップ", systemImage: "bag.fill")
+                            .font(.body.weight(.semibold))
+                    }
                 }
 
                 Section("獲得履歴") {

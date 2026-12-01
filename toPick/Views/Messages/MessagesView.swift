@@ -17,7 +17,7 @@ struct MessagesView: View {
 
     private var visible: [Conversation] {
         guard let uid = session.uid else { return [] }
-        let list = session.conversations.filter { !$0.isHidden(for: uid) }
+        let list = session.conversations.filter { !$0.isHidden(for: uid) && !session.isBlocked($0.other(than: uid)) }
         return list.filter { $0.isPinned(by: uid) } + list.filter { !$0.isPinned(by: uid) }
     }
 
@@ -63,6 +63,7 @@ struct MessagesView: View {
             .navigationDestination(for: UserRoute.self) { route in
                 ProfileView(uid: route.id)
             }
+            .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
             .navigationDestination(for: PostRoute.self) { route in
                 PostDetailView(postId: route.id)
             }
