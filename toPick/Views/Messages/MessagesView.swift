@@ -69,7 +69,7 @@ struct MessagesView: View {
             .sheet(isPresented: $showNew) {
                 NewMessageSheet { friend in
                     showNew = false
-                    path.append(ChatRoute(otherId: friend))
+                    router.openChat(ChatRoute(otherId: friend))
                 }
             }
             .alert(
@@ -108,7 +108,7 @@ struct MessagesView: View {
         let pinned = conv.isPinned(by: uid)
 
         Button {
-            path.append(ChatRoute(otherId: other))
+            router.openChat(ChatRoute(otherId: other))
         } label: {
             HStack(spacing: 12) {
                 UserAvatar(id: other, size: 52)

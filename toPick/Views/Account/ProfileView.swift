@@ -268,7 +268,9 @@ struct ProfileView: View {
                         Label("友だち", systemImage: "person.fill.checkmark")
                     }
                     .buttonStyle(.glass)
-                    NavigationLink(value: ChatRoute(otherId: uid)) {
+                    Button {
+                        router.openChat(ChatRoute(otherId: uid))
+                    } label: {
                         Image(systemName: "paperplane.fill")
                     }
                     .buttonStyle(.glass)

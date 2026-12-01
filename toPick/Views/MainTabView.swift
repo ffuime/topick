@@ -15,6 +15,31 @@ struct CameraRequest: Identifiable {
 @Observable
 final class AppRouter {
     var cameraRequest: CameraRequest?
+    /// トーク画面 (タブバーの上に重なり、次の画面へ進むように横から入ってくる)
+    var chatRoute: ChatRoute?
+    /// トーク画面の位置。0 = 表示中、1 = 右の画面外
+    var chatHidden: CGFloat = 1
+
+    func openChat(_ route: ChatRoute) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            chatRoute = route
+            chatHidden = 1
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            withAnimation(.smooth(duration: 0.4)) { chatHidden = 0 }
+        }
+    }
+
+    func closeChat() {
+        withAnimation(.smooth(duration: 0.32)) {
+            chatHidden = 1
+        } completion: {
+            if self.chatHidden >= 1 { self.chatRoute = nil }
+        }
+    }
     /// 選択中のタブがもう一度タップされた回数 (最上部へ戻る / 更新)
     var reselectCount: [AppTab: Int] = [:]
 
@@ -62,7 +87,26 @@ struct MainTabView: View {
 
     var body: some View {
         @Bindable var router = router
-        tabs
+        GeometryReader { geo in
+            let width = geo.size.width
+            let shown = router.chatRoute == nil ? 0 : 1 - router.chatHidden
+            ZStack {
+                // 下の画面 (タブバーごと) は標準のプッシュのように少し左へずれて暗くなる
+                tabs
+                    .offset(x: -width * 0.3 * shown)
+                    .overlay {
+                        Color.black.opacity(0.18 * shown)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                if let route = router.chatRoute {
+                    ChatOverlay(route: route, width: width)
+                        .id(route)
+                        .offset(x: width * router.chatHidden)
+                        .zIndex(1)
+                }
+            }
+        }
         .fullScreenCover(item: $router.cameraRequest) { request in
             CameraScreen(initialTopic: request.topic, origin: request.origin)
                 .presentationBackground(.clear)
@@ -124,6 +168,60 @@ struct MainTabView: View {
                 router.openCamera(origin: AppRouter.tabCameraOrigin)
             }
         }
+    }
+}
+
+/// タブバーの上に重なるトーク画面。左端から右へスワイプで戻る
+struct ChatOverlay: View {
+    let route: ChatRoute
+    let width: CGFloat
+    @Environment(AppRouter.self) private var router
+    @State private var path = NavigationPath()
+    @State private var dragging = false
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ChatView(otherId: route.otherId, initialQuote: route.quote)
+                .navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            router.closeChat()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .accessibilityLabel("戻る")
+                    }
+                }
+                .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
+                .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
+                .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId, initialQuote: $0.quote) }
+        }
+        .background(Color(.systemBackground).ignoresSafeArea())
+        .shadow(color: .black.opacity(router.chatHidden > 0 ? 0.22 : 0), radius: 16, x: -2)
+        .simultaneousGesture(backSwipe)
+    }
+
+    private var backSwipe: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { value in
+                guard path.isEmpty, dragging || value.startLocation.x < 30 else { return }
+                dragging = true
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    router.chatHidden = min(max(value.translation.width / width, 0), 1)
+                }
+            }
+            .onEnded { value in
+                guard dragging else { return }
+                dragging = false
+                if router.chatHidden > 0.35 || value.predictedEndTranslation.width > width * 0.5 {
+                    router.closeChat()
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) { router.chatHidden = 0 }
+                }
+            }
     }
 }
 
