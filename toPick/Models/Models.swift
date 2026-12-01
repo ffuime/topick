@@ -31,6 +31,9 @@ struct AppUser: Codable, Identifiable, Hashable {
     var frame: String?
     /// ストリーク保護の所持数
     var streakFreezes: Int?
+    /// マイページの背景テーマと、写真を背景にした時の版 (変わったら読み直す)
+    var backdrop: String?
+    var backdropVersion: Int?
 
     var uid: String { id ?? "" }
     var privateAccount: Bool { isPrivate ?? false }

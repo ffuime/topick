@@ -146,7 +146,8 @@ enum PostService {
         if let emoji { value = emoji } else { value = FieldValue.delete() }
         try? await FS.posts.document(postId).updateData(["reactions.\(uid)": value])
         if let emoji {
-            await NotificationService.notify(to: authorId, from: uid, type: "reaction", postId: postId, text: "\(emoji) でリアクションしました")
+            let text = SuperReaction.from(emoji).map { "スーパーリアクション「\($0.name)」を送りました" } ?? "\(emoji) でリアクションしました"
+            await NotificationService.notify(to: authorId, from: uid, type: "reaction", postId: postId, text: text)
         }
     }
 
@@ -368,7 +369,7 @@ enum AccountWiper {
             }
         }
         // 通知・コイン履歴
-        for sub in ["notifications", "coinHistory"] {
+        for sub in ["notifications", "coinHistory", "backdrop"] {
             if let snap = try? await FS.users.document(uid).collection(sub).getDocuments() {
                 try? await deleteAll(snap.documents)
             }

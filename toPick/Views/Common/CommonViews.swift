@@ -11,7 +11,7 @@ struct AvatarView: View {
             .frame(width: size, height: size)
             .overlay {
                 if let frame {
-                    Circle().strokeBorder(frame.style, lineWidth: max(2, size * 0.06))
+                    AvatarFrameRing(frame: frame, lineWidth: max(2, size * 0.06))
                 }
             }
     }
@@ -292,5 +292,82 @@ extension View {
     /// 写真の上に置く要素の共通シャドウ
     func overlayShadow() -> some View {
         shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+    }
+}
+
+/// プロフィールの枠。ネオンは光り、オーロラはゆっくり色が流れる
+struct AvatarFrameRing: View {
+    let frame: AvatarFrame
+    let lineWidth: CGFloat
+
+    var body: some View {
+        switch frame {
+        case .neon:
+            NeonRing(lineWidth: lineWidth)
+        case .aurora:
+            AuroraRing(lineWidth: lineWidth)
+        default:
+            Circle().strokeBorder(frame.style, lineWidth: lineWidth)
+        }
+    }
+}
+
+private struct NeonRing: View {
+    let lineWidth: CGFloat
+    @State private var bright = false
+
+    var body: some View {
+        let pink = Color(red: 1, green: 0.25, blue: 0.85)
+        let cyan = Color(red: 0.2, green: 0.95, blue: 1)
+        ZStack {
+            // 外側のにじむ光
+            Circle()
+                .strokeBorder(AngularGradient(colors: [pink, cyan, pink], center: .center), lineWidth: lineWidth * 1.6)
+                .blur(radius: lineWidth * 1.4)
+                .opacity(bright ? 1 : 0.55)
+            // 管の本体と、中心の白い芯
+            Circle()
+                .strokeBorder(AngularGradient(colors: [pink, cyan, pink], center: .center), lineWidth: lineWidth)
+                .shadow(color: pink.opacity(0.9), radius: lineWidth * (bright ? 1.6 : 0.9))
+                .shadow(color: cyan.opacity(0.7), radius: lineWidth * (bright ? 3 : 1.6))
+            Circle()
+                .strokeBorder(.white.opacity(bright ? 0.9 : 0.6), lineWidth: max(0.8, lineWidth * 0.3))
+                .padding(lineWidth * 0.35)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { bright = true }
+        }
+    }
+}
+
+private struct AuroraRing: View {
+    let lineWidth: CGFloat
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let colors = [
+                Color(red: 0.2, green: 1, blue: 0.65),
+                Color(red: 0.25, green: 0.6, blue: 1),
+                Color(red: 0.75, green: 0.35, blue: 1),
+                Color(red: 0.35, green: 0.95, blue: 0.9),
+                Color(red: 0.2, green: 1, blue: 0.65),
+            ]
+            let gradient = AngularGradient(colors: colors, center: .center, angle: .degrees(t * 40))
+            ZStack {
+                // ぼんやりした光の帯
+                Circle()
+                    .strokeBorder(gradient, lineWidth: lineWidth * 2)
+                    .blur(radius: lineWidth * 1.8)
+                    .opacity(0.65 + 0.25 * sin(t * 1.3))
+                Circle()
+                    .strokeBorder(gradient, lineWidth: lineWidth)
+                    .opacity(0.9)
+                // ゆっくり反対に回る薄い層で、揺らめきを出す
+                Circle()
+                    .strokeBorder(AngularGradient(colors: colors.reversed().map { $0.opacity(0.6) }, center: .center, angle: .degrees(-t * 25)), lineWidth: lineWidth * 0.5)
+                    .blendMode(.screen)
+            }
+        }
     }
 }

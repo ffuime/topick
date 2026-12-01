@@ -139,6 +139,79 @@ struct ShopView: View {
             }
 
             Section {
+                ForEach(SuperReaction.allCases) { kind in
+                    let owned = me?.owns(kind.product) ?? false
+                    HStack(spacing: 14) {
+                        SuperReactionIcon(kind: kind)
+                            .frame(width: 40, height: 40)
+                            .frame(width: 44)
+                        Text(kind.name).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if owned {
+                            Text("解放済み")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            priceButton(price: kind.price, disabled: false) {
+                                confirm(kind.product) {
+                                    guard let me else { return }
+                                    try await ShopService.buy(kind.product, me: me)
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("スーパーリアクション")
+            } footer: {
+                Text("投稿のリアクションで使えます。写真の上で大きく弾けます。")
+            }
+
+            Section {
+                let current = ProfileTheme.from(me?.backdrop)
+                HStack(spacing: 14) {
+                    themeSwatch(nil)
+                    Text("アイコンのぼかし").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    stateButton(owned: true, inUse: current == nil, price: 0) { equipTheme(nil) }
+                }
+                ForEach(ProfileTheme.allCases) { theme in
+                    let owned = me?.owns(theme.product) ?? false
+                    HStack(spacing: 14) {
+                        themeSwatch(theme)
+                        Text(theme.name).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if theme == .photo && owned {
+                            // 写真はいつでも選び直せる
+                            NavigationLink {
+                                BackdropPhotoPicker()
+                            } label: {
+                                Text(current == .photo ? "写真を変える" : "写真を選ぶ")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .fixedSize()
+                        } else {
+                            stateButton(owned: owned, inUse: current == theme, price: theme.price) {
+                                if owned {
+                                    equipTheme(theme)
+                                } else {
+                                    confirm(theme.product) {
+                                        guard let me else { return }
+                                        try await ShopService.buy(theme.product, me: me)
+                                        if theme != .photo { try await ProfileThemeService.equip(theme, uid: me.uid) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("マイページの背景")
+            } footer: {
+                Text("あなたのページを開いた人にも、この背景で表示されます。「自分の写真」は投稿した写真から選べます。")
+            }
+
+            Section {
                 ForEach(PhotoFilter.allCases.filter { $0 != .none }) { filter in
                     let owned = me?.owns(filter.product) ?? false
                     HStack(spacing: 14) {
@@ -182,6 +255,29 @@ struct ShopView: View {
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK") {}
         }
+    }
+
+    private func themeSwatch(_ theme: ProfileTheme?) -> some View {
+        Group {
+            if let theme, theme != .photo {
+                ProfileThemeView(theme: theme, user: nil)
+            } else if theme == .photo {
+                ZStack {
+                    Color(.systemGray4)
+                    Image(systemName: "photo.fill").foregroundStyle(.white)
+                }
+            } else {
+                AvatarView(user: me, size: 44).blur(radius: 6)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func equipTheme(_ theme: ProfileTheme?) {
+        guard let uid = session.uid else { return }
+        Haptics.tap()
+        Task { try? await ProfileThemeService.equip(theme, uid: uid) }
     }
 
     private func framed(_ frame: AvatarFrame?) -> AppUser? {

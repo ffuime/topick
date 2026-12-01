@@ -44,6 +44,13 @@ service cloud.firestore {
         allow delete: if signedIn() && me() == uid;
       }
 
+      // マイページの背景にした写真 (誰でも読める・本人だけ書ける)
+      match /backdrop/{doc} {
+        allow read: if signedIn();
+        allow write: if signedIn() && me() == uid
+          && (request.resource == null || (request.resource.data.image is bytes && request.resource.data.image.size() < 400000));
+      }
+
       match /notifications/{nid} {
         allow read, delete: if signedIn() && me() == uid;
         allow update: if signedIn() && me() == uid && onlyChanges(['read']);

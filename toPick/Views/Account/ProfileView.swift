@@ -376,11 +376,6 @@ struct ProfileView: View {
                     }
                     .buttonStyle(.glass)
                 }
-                ShareLink(item: ProfileLink.web(user?.handle ?? ""), message: Text(shareText)) {
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .buttonStyle(.glass)
-                .accessibilityLabel("共有")
             }
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
@@ -594,7 +589,9 @@ struct ProfileBackdrop: View {
 
     var body: some View {
         ZStack {
-            if let id = user?.id,
+            if let theme = ProfileTheme.from(user?.backdrop) {
+                ProfileThemeView(theme: theme, user: user)
+            } else if let id = user?.id,
                let img = ImageCache.shared.image(for: "avatar-\(id)-\(user?.avatar?.count ?? 0)", data: user?.avatar) {
                 Image(uiImage: img)
                     .resizable()

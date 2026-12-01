@@ -92,15 +92,22 @@ struct PostCard: View {
             .overlay {
                 // ダブルタップした時のリアクション演出
                 if let burst {
-                    Text(burst)
-                        .font(.system(size: 110))
-                        .shadow(color: .black.opacity(0.3), radius: 12)
-                        .transition(.asymmetric(
-                            insertion: .scale(scale: 0.3).combined(with: .opacity),
-                            removal: .scale(scale: 1.4).combined(with: .opacity)
-                        ))
-                        .id(burstToken)
-                        .allowsHitTesting(false)
+                    if let kind = SuperReaction.from(burst) {
+                        // スーパーリアクションは大きく弾ける
+                        SuperBurst(kind: kind)
+                            .transition(.asymmetric(insertion: .identity, removal: .scale(scale: 1.3).combined(with: .opacity)))
+                            .id(burstToken)
+                    } else {
+                        Text(burst)
+                            .font(.system(size: 110))
+                            .shadow(color: .black.opacity(0.3), radius: 12)
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 0.3).combined(with: .opacity),
+                                removal: .scale(scale: 1.4).combined(with: .opacity)
+                            ))
+                            .id(burstToken)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -334,16 +341,25 @@ struct PostCard: View {
                     longPressAction: { quickReact() }
                 )
                 .sheet(isPresented: $showReactions) {
-                    ReactionSheet(reactions: post.reactions, current: myReaction) { emoji in
+                    ReactionSheet(reactions: post.reactions, current: myReaction, allowSuper: true) { emoji in
                         showReactions = false
+                        if let emoji, SuperReaction.isSuper(emoji) {
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(350))
+                                playBurst(emoji)
+                            }
+                        }
                         setReaction(emoji)
                     }
                 }
                 if !post.reactions.isEmpty {
-                    Text(reactionSummary)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white)
-                        .overlayShadow()
+                    HStack(spacing: 1) {
+                        ForEach(topReactions, id: \.self) { ReactionGlyph(value: $0, size: 10) }
+                        Text(" \(post.reactions.count)")
+                    }
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .overlayShadow()
                 }
             }
 
@@ -365,25 +381,32 @@ struct PostCard: View {
         }
     }
 
-    private var reactionSummary: String {
+    /// 多いリアクション上位2つ (スーパーリアクションはベクターで表示)
+    private var topReactions: [String] {
         let counts = Dictionary(grouping: post.reactions.values, by: { $0 }).mapValues(\.count)
-        let top = counts.sorted { $0.value > $1.value }.prefix(2).map(\.key).joined()
-        return "\(top) \(post.reactions.count)"
+        return counts.sorted { $0.value > $1.value }.prefix(2).map(\.key)
     }
 
     /// 直前にしたリアクションをすぐ付ける (ダブルタップ / ボタン長押し)
     private func quickReact() {
-        let emoji = lastReaction
+        var emoji = lastReaction
+        // 解放していないスーパーリアクションは使えない
+        if let kind = SuperReaction.from(emoji), !(session.me?.owns(kind.product) ?? false) { emoji = "❤️" }
         Haptics.success()
+        playBurst(emoji)
+        if myReaction != emoji { setReaction(emoji) }
+    }
+
+    private func playBurst(_ emoji: String) {
         burstToken += 1
         withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) { burst = emoji }
         let token = burstToken
+        let hold = SuperReaction.isSuper(emoji) ? 1100 : 650
         Task {
-            try? await Task.sleep(for: .milliseconds(650))
+            try? await Task.sleep(for: .milliseconds(hold))
             guard token == burstToken else { return }
             withAnimation(.easeOut(duration: 0.3)) { burst = nil }
         }
-        if myReaction != emoji { setReaction(emoji) }
     }
 
     private func setReaction(_ emoji: String?) {
@@ -439,7 +462,7 @@ struct OverlayButton: View {
     private var label: some View {
         Group {
             if let emoji {
-                Text(emoji).font(.system(size: 22))
+                ReactionGlyph(value: emoji, size: 22)
             } else if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 19, weight: .semibold))
@@ -454,9 +477,14 @@ struct OverlayButton: View {
 struct ReactionSheet: View {
     let reactions: [String: String]
     let current: String?
+    /// 投稿ではスーパーリアクションも選べる
+    var allowSuper = false
     let onSelect: (String?) -> Void
 
     @Environment(UserCache.self) private var users
+    @Environment(SessionStore.self) private var session
+    @State private var buying: SuperReaction?
+    @State private var buyMessage: String?
     @State private var custom = ""
     @State private var typing = false
     @AppStorage("recentReactions") private var recentRaw = ""
@@ -467,13 +495,16 @@ struct ReactionSheet: View {
 
     private var choices: [String] {
         var seen = Set<String>()
-        return (recent + PostService.reactionEmojis).filter { seen.insert($0).inserted }
+        return (recent + PostService.reactionEmojis).filter { !SuperReaction.isSuper($0) && seen.insert($0).inserted }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if allowSuper {
+                        superSection
+                    }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 6)], spacing: 6) {
                         ForEach(choices, id: \.self) { emoji in
                             Button {
@@ -532,7 +563,7 @@ struct ReactionSheet: View {
                                         UserName(id: uid, handle: true).font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Text(emoji).font(.title2)
+                                    ReactionGlyph(value: emoji, size: 26)
                                 }
                             }
                         }
@@ -545,6 +576,74 @@ struct ReactionSheet: View {
         }
         .presentationDetents([.medium, .large])
         .task { await users.load(Array(reactions.keys)) }
+        .alert(
+            buying.map { "「\($0.name)」を \($0.price) コインで解放しますか？" } ?? "",
+            isPresented: Binding(get: { buying != nil }, set: { if !$0 { buying = nil } })
+        ) {
+            Button("解放") { buy() }
+            Button("キャンセル", role: .cancel) { buying = nil }
+        } message: {
+            Text("一度解放すると何度でも使えます。所持コイン: \(session.me?.coins ?? 0) 枚")
+        }
+        .alert(buyMessage ?? "", isPresented: Binding(get: { buyMessage != nil }, set: { if !$0 { buyMessage = nil } })) {
+            Button("OK") {}
+        }
+    }
+
+    private var superSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("スーパーリアクション", systemImage: "sparkles")
+                .font(.subheadline.weight(.bold))
+            HStack(spacing: 0) {
+                ForEach(SuperReaction.allCases) { kind in
+                    let owned = session.me?.owns(kind.product) ?? false
+                    Button {
+                        if owned { choose(kind.value) } else { buying = kind }
+                    } label: {
+                        VStack(spacing: 4) {
+                            SuperReactionIcon(kind: kind)
+                                .frame(width: 40, height: 40)
+                                .saturation(owned ? 1 : 0.3)
+                                .opacity(owned ? 1 : 0.6)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if !owned {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(3)
+                                            .background(.black.opacity(0.6), in: Circle())
+                                    }
+                                }
+                                .padding(6)
+                                .background(current == kind.value ? Color.secondary.opacity(0.25) : Color.clear, in: Circle())
+                            Text(owned ? kind.name : "\(kind.price)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func buy() {
+        guard let kind = buying, let me = session.me else { return }
+        buying = nil
+        guard (me.coins ?? 0) >= kind.price else {
+            buyMessage = "コインが足りません (あと \(kind.price - (me.coins ?? 0)) 枚)"
+            return
+        }
+        Task {
+            do {
+                try await ShopService.buy(kind.product, me: me)
+                Haptics.success()
+                choose(kind.value)
+            } catch {
+                buyMessage = error.localizedDescription
+            }
+        }
     }
 
     private func choose(_ emoji: String) {
