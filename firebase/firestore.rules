@@ -132,6 +132,14 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.reporterId == me();
     }
 
+    // お問い合わせ (書き込みのみ)
+    match /inquiries/{iid} {
+      allow create: if signedIn() && request.resource.data.uid == me()
+        && request.resource.data.body is string
+        && request.resource.data.body.size() > 0
+        && request.resource.data.body.size() <= 2000;
+    }
+
     // ---- メッセージ ----
     match /conversations/{cid} {
       allow read: if signedIn() && me() in resource.data.members;

@@ -96,6 +96,7 @@ struct CommentsSheet: View {
             }
             .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
             .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
+            .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
         .presentationDetents([.medium, .large])
@@ -469,6 +470,7 @@ struct NotificationsView: View {
             }
             .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
             .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
+            .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
         .task {

@@ -99,6 +99,7 @@ struct TimelineView: View {
                 ProfileView(uid: route.id)
             }
             .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
+            .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
             .navigationDestination(for: PostRoute.self) { route in
                 PostDetailView(postId: route.id)
             }

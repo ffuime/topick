@@ -124,7 +124,7 @@ struct MainTabView: View {
     private var tabs: some View {
         TabView(selection: tabSelection) {
             Tab(value: AppTab.timeline) {
-                TimelineView()
+                TimelineView().tabEntrance(selection == .timeline)
             } label: {
                 Label {
                     Text("タイムライン")
@@ -135,7 +135,7 @@ struct MainTabView: View {
             }
 
             Tab(value: AppTab.messages) {
-                MessagesView()
+                MessagesView().tabEntrance(selection == .messages)
             } label: {
                 Label {
                     Text("メッセージ")
@@ -147,7 +147,7 @@ struct MainTabView: View {
             .badge(session.unreadMessages)
 
             Tab(value: AppTab.account) {
-                AccountView()
+                AccountView().tabEntrance(selection == .account)
             } label: {
                 Label {
                     Text("マイページ")
@@ -195,6 +195,7 @@ struct ChatOverlay: View {
                 }
                 .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
                 .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
+                .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
                 .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
                 .navigationDestination(for: ChatRoute.self) { ChatView(otherId: $0.otherId, initialQuote: $0.quote) }
         }
@@ -276,4 +277,29 @@ enum TabAvatar {
         cache[key] = img
         return img
     }
+}
+
+
+/// タブを切り替えた時、ナビのガラスのボタンが浮かび上がり、中身がふわっと切り替わる
+private struct TabEntrance: ViewModifier {
+    let active: Bool
+    @State private var shown = 1.0
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(0.25 + 0.75 * shown)
+            .blur(radius: (1 - shown) * 6)
+            .scaleEffect(0.985 + 0.015 * shown)
+            .onChange(of: active) { _, now in
+                guard now else { return }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { shown = 0 }
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { shown = 1 }
+            }
+    }
+}
+
+extension View {
+    func tabEntrance(_ active: Bool) -> some View { modifier(TabEntrance(active: active)) }
 }

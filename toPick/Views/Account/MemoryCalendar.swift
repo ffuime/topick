@@ -4,7 +4,7 @@ import SwiftUI
 struct MemoryCalendar: View {
     let uid: String
     @State private var month: Date = MemoryCalendar.startOfMonth(for: DayClock.topicDate())
-    @State private var cache: [String: [String: Post]] = [:]
+    @State private var cache: [String: [String: [Post]]] = [:]
     @State private var loading = false
 
     private static var calendar: Calendar {
@@ -74,7 +74,7 @@ struct MemoryCalendar: View {
                 }
                 ForEach(Array(days.enumerated()), id: \.offset) { _, day in
                     if let day {
-                        cell(day: day, post: posts[dateString(day)])
+                        cell(day: day, posts: posts[dateString(day)] ?? [])
                     } else {
                         Color.clear.aspectRatio(3.0 / 4.0, contentMode: .fit)
                     }
@@ -91,16 +91,27 @@ struct MemoryCalendar: View {
     private func dateString(_ day: Int) -> String { "\(key)-" + String(format: "%02d", day) }
 
     @ViewBuilder
-    private func cell(day: Int, post: Post?) -> some View {
+    private func cell(day: Int, posts: [Post]) -> some View {
         let isToday = dateString(day) == DayClock.topicDate()
         let base = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        if let post {
-            NavigationLink(value: PostRoute(id: post.id ?? "")) {
+        if let post = posts.first {
+            // その日の投稿だけを上下で送れるように開く
+            NavigationLink(value: PostListRoute(posts: posts, startId: post.stableId, title: "\(month.formatted(.dateTime.month(.defaultDigits).locale(Locale(identifier: "ja_JP"))))\(day)日")) {
                 Color.clear
                     .aspectRatio(3.0 / 4.0, contentMode: .fit)
                     .overlay {
                         if let img = ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.displayData) {
                             Image(uiImage: img).resizable().scaledToFill()
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if posts.count > 1 {
+                            Text("\(posts.count)")
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .background(.black.opacity(0.5), in: Capsule())
+                                .padding(3)
                         }
                     }
                     .overlay(alignment: .topLeading) {
@@ -145,10 +156,10 @@ struct MemoryCalendar: View {
         guard let next = Self.calendar.date(byAdding: .month, value: 1, to: month) else { return }
         let end = next.addingTimeInterval(5 * 3600)
         guard let list = try? await PostService.posts(of: uid, from: start, to: end) else { return }
-        var byDay: [String: Post] = [:]
-        // 古い順に入れて、その日の最初の1枚を残す
+        var byDay: [String: [Post]] = [:]
+        // 古い順に並べる (カレンダーにはその日の最初の1枚を出す)
         for p in list.sorted(by: { $0.createdAt < $1.createdAt }) where p.date.hasPrefix(k) {
-            if byDay[p.date] == nil { byDay[p.date] = p }
+            byDay[p.date, default: []].append(p)
         }
         cache[k] = byDay
     }

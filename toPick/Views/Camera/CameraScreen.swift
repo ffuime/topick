@@ -37,6 +37,19 @@ struct CameraScreen: View {
     @State private var filterThumbs: [PhotoFilter: UIImage] = [:]
     @State private var lockedFilter: PhotoFilter?
     @State private var filterMessage: String?
+    /// 撮影後は 2 段階: 写真とフィルター → トピック・一緒にいた人・公開範囲・送信
+    @State private var step: ReviewStep = .edit
+    @State private var photoWidth: CGFloat = 0
+    @State private var fullPhotoWidth: CGFloat = 0
+
+    enum ReviewStep { case edit, details }
+
+    private var inDetails: Bool { captured != nil && step == .details }
+    /// 2段階目で写真を小さくした時の縮尺 (タグとキャプションも一緒に縮める)
+    private var photoScale: CGFloat {
+        guard inDetails, fullPhotoWidth > 0, photoWidth > 0 else { return 1 }
+        return min(1, photoWidth / fullPhotoWidth)
+    }
 
     init(initialTopic: Topic?, origin: UnitPoint = UnitPoint(x: 0.5, y: 0.5)) {
         self.initialTopic = initialTopic
@@ -139,15 +152,21 @@ struct CameraScreen: View {
     private var topBar: some View {
         HStack {
             Button {
-                requestClose()
+                if inDetails {
+                    Haptics.tap()
+                    withAnimation(.smooth(duration: 0.35)) { step = .edit }
+                } else {
+                    requestClose()
+                }
             } label: {
-                Image(systemName: "chevron.down")
+                Image(systemName: inDetails ? "chevron.left" : "chevron.down")
                     .font(.system(size: 18, weight: .bold))
                     .frame(width: 44, height: 44)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("閉じる")
+            .accessibilityLabel(inDetails ? "戻る" : "閉じる")
 
             Spacer()
 
@@ -194,6 +213,7 @@ struct CameraScreen: View {
                         .scaledToFill()
                         .contentShape(Rectangle())
                         .onTapGesture {
+                            guard step == .edit else { return }
                             withAnimation(.smooth) { editingCaption = true }
                             Task {
                                 try? await Task.sleep(for: .milliseconds(60))
@@ -205,7 +225,12 @@ struct CameraScreen: View {
                 }
             }
             .overlay { if captured != nil { reviewOverlay } }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: inDetails ? 22 : 28, style: .continuous))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+                photoWidth = w
+                if !inDetails { fullPhotoWidth = w }
+            }
+            .frame(maxHeight: inDetails ? 300 : nil)
             .padding(.horizontal, 10)
     }
 
@@ -362,7 +387,7 @@ struct CameraScreen: View {
                 } else if !caption.isEmpty {
                     CaptionText(text: caption)
                         .allowsHitTesting(false)
-                } else {
+                } else if step == .edit {
                     Label("タップしてキャプション", systemImage: "character.cursor.ibeam")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.75))
@@ -373,19 +398,21 @@ struct CameraScreen: View {
                 }
             }
             .offset(y: editingCaption ? -40 : 56)
+            .scaleEffect(photoScale)
 
             // タグ
             if showTag, let topic = selectedTopic, !editingCaption {
                 TopicTag(title: topic.title, style: TagStyle.from(session.me?.tagStyle))
                     .padding(.leading, 16)
-                    .padding(.bottom, 92)
+                    .padding(.bottom, 28)
                     .padding(.trailing, 60)
+                    .scaleEffect(photoScale, anchor: .bottomLeading)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .allowsHitTesting(false)
             }
 
             // 取り直す
-            if !editingCaption {
+            if !editingCaption && step == .edit {
                 Button {
                     retake()
                 } label: {
@@ -399,125 +426,140 @@ struct CameraScreen: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .accessibilityLabel("取り直す")
-
-                HStack(spacing: 8) {
-                    withRow
-                    visibilityMenu
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
     }
 
-    /// 写真にかぶさる「一緒にいた人」
-    private var withRow: some View {
-        Button {
-            showWithPicker = true
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "person.2.fill")
-                    .font(.footnote)
-                if withIds.isEmpty {
-                    Text("一緒にいた人を追加")
-                        .font(.footnote.weight(.semibold))
-                } else {
-                    HStack(spacing: -8) {
-                        ForEach(Array(withIds.prefix(5)), id: \.self) { id in
-                            UserAvatar(id: id, size: 26)
-                                .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1.5))
-                        }
-                    }
-                    Text(withIds.count == 1 ? "と一緒" : "ほか\(withIds.count)人と一緒")
-                        .font(.footnote.weight(.semibold))
-                }
-                Image(systemName: "plus.circle.fill")
-                    .font(.footnote)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-    }
-
-    /// 公開範囲 (非公開アカウントは「友だちのみ」が初期値)。「一緒にいた人」の横のドロップダウン
-    private var visibilityMenu: some View {
-        Menu {
-            Picker("公開範囲", selection: $visibility) {
-                ForEach(PostVisibility.allCases) { v in
-                    Label(v.label, systemImage: v.symbol).tag(v)
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: visibility.symbol)
-                Text(visibility.label)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.bold))
-            }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .accessibilityLabel("公開範囲: \(visibility.label)")
-    }
-
-    private var reviewControls: some View {
-        VStack(spacing: 12) {
-            filterStrip
-
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    topicChip(nil)
-                    ForEach(session.pickableTopics) { topic in
-                        topicChip(topic)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .scrollIndicators(.hidden)
-
-            if selectedTopic != nil {
-                Toggle(isOn: $showTag.animation(.snappy)) {
-                    Label("写真に #タグ を表示", systemImage: "number")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
-                }
-                .tint(Color.brand)
-                .padding(.horizontal, 22)
-            }
-
+    /// 2段階目の「一緒にいた人」と「公開範囲」
+    private var optionsCard: some View {
+        VStack(spacing: 0) {
             Button {
-                send()
+                showWithPicker = true
             } label: {
                 HStack(spacing: 12) {
-                    if sending {
-                        ProgressView().tint(.white)
+                    Image(systemName: "person.2.fill")
+                        .frame(width: 24)
+                    Text("一緒にいた人")
+                    Spacer(minLength: 8)
+                    if withIds.isEmpty {
+                        Text("なし").foregroundStyle(.white.opacity(0.55))
                     } else {
-                        Text("送信")
-                            .font(.system(size: 26, weight: .heavy))
-                        Image(systemName: "paperplane.fill")
-                            .font(.system(size: 24, weight: .bold))
-                            .rotationEffect(.degrees(45))
+                        HStack(spacing: -8) {
+                            ForEach(Array(withIds.prefix(4)), id: \.self) { id in
+                                UserAvatar(id: id, size: 24)
+                                    .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1.5))
+                            }
+                        }
+                        if withIds.count > 4 {
+                            Text("+\(withIds.count - 4)").foregroundStyle(.white.opacity(0.7))
+                        }
                     }
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 60)
+                .padding(.horizontal, 16)
+                .frame(height: 50)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressableStyle())
-            .disabled(sending)
-            .padding(.horizontal, 16)
+            .buttonStyle(.plain)
+
+            Divider().overlay(.white.opacity(0.12)).padding(.leading, 52)
+
+            Menu {
+                Picker("公開範囲", selection: $visibility) {
+                    ForEach(PostVisibility.allCases) { v in
+                        Label(v.label, systemImage: v.symbol).tag(v)
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: visibility.symbol)
+                        .frame(width: 24)
+                    Text("公開範囲")
+                    Spacer(minLength: 8)
+                    Text(visibility.label).foregroundStyle(.white.opacity(0.7))
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("公開範囲: \(visibility.label)")
         }
+        .font(.subheadline.weight(.semibold))
         .foregroundStyle(.white)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var reviewControls: some View {
+        if step == .edit {
+            VStack(spacing: 18) {
+                filterStrip
+                bigButton(title: "次へ", symbol: "arrow.right") {
+                    finishCaption()
+                    withAnimation(.smooth(duration: 0.35)) { step = .details }
+                }
+            }
+            .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
+                                    removal: .move(edge: .leading).combined(with: .opacity)))
+        } else {
+            VStack(spacing: 14) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        topicChip(nil)
+                        ForEach(session.pickableTopics) { topic in
+                            topicChip(topic)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .scrollIndicators(.hidden)
+
+                if selectedTopic != nil {
+                    Toggle(isOn: $showTag.animation(.snappy)) {
+                        Label("写真に #タグ を表示", systemImage: "number")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                    }
+                    .tint(Color.brand)
+                    .padding(.horizontal, 22)
+                }
+
+                optionsCard
+
+                bigButton(title: "送信", symbol: "paperplane.fill", rotate: true, busy: sending) { send() }
+                    .disabled(sending)
+            }
+            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .move(edge: .trailing).combined(with: .opacity)))
+        }
+    }
+
+    private func bigButton(title: String, symbol: String, rotate: Bool = false, busy: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if busy {
+                    ProgressView().tint(.white)
+                } else {
+                    Text(title)
+                        .font(.system(size: 26, weight: .heavy))
+                    Image(systemName: symbol)
+                        .font(.system(size: 24, weight: .bold))
+                        .rotationEffect(.degrees(rotate ? 45 : 0))
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .padding(.horizontal, 16)
     }
 
     // MARK: - Filters
@@ -726,6 +768,7 @@ struct CameraScreen: View {
                 filter = .none
                 filtered = nil
                 filterThumbs = [:]
+                step = .edit
                 withAnimation(.smooth) { captured = image }
                 makeFilterThumbs(image)
                 camera.stop()
@@ -744,6 +787,7 @@ struct CameraScreen: View {
             captured = nil
             caption = ""
             editingCaption = false
+            step = .edit
         }
         Task { await camera.start() }
     }

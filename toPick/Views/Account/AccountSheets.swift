@@ -412,6 +412,7 @@ struct FriendsView: View {
             }
             .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
             .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
+            .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
             .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
             .task { await users.load(session.friends + session.outgoingRequests.map(\.to)) }
         }
@@ -525,8 +526,15 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("バージョン", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
-                    LabeledContent("ビルド", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-")
+                    NavigationLink {
+                        AppInfoView()
+                    } label: {
+                        LabeledContent {
+                            Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
+                        } label: {
+                            Label("アプリ情報", systemImage: "info.circle")
+                        }
+                    }
                 }
 
                 Section {

@@ -9,6 +9,7 @@ struct AccountView: View {
             ProfileView(uid: session.uid ?? "")
                 .navigationDestination(for: UserRoute.self) { ProfileView(uid: $0.id) }
                 .navigationDestination(for: TopicRoute.self) { TopicPostsView(route: $0) }
+                .navigationDestination(for: PostListRoute.self) { PostPagerView(route: $0) }
                 .navigationDestination(for: PostRoute.self) { PostDetailView(postId: $0.id) }
         }
     }
@@ -490,7 +491,7 @@ struct ProfileView: View {
             if !(isMe && showCalendar) && !session.isBlocked(uid) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                 ForEach(posts) { post in
-                    NavigationLink(value: PostRoute(id: post.id ?? "")) {
+                    NavigationLink(value: PostListRoute(posts: posts, startId: post.stableId, title: user?.displayName ?? "投稿")) {
                         PhotoFrame(image: ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.displayData))
                             .overlay(alignment: .bottomLeading) {
                                 if let t = post.topicTitle {
@@ -692,83 +693,61 @@ struct CoinLabel: View {
     }
 }
 
-/// コインの枚数と獲得履歴
+/// コイン: 枚数 → 獲得履歴へのリンク → ショップ
 struct CoinHistorySheet: View {
-    @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ShopView(embedded: true)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる", systemImage: "xmark") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+/// コインの獲得・使用の履歴
+struct CoinHistoryView: View {
+    @Environment(SessionStore.self) private var session
     @State private var records: [CoinRecord] = []
     @State private var loaded = false
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    VStack(spacing: 6) {
-                        Image(systemName: "dollarsign.circle.fill")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, .orange)
-                            .font(.system(size: 52))
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text("\(session.me?.coins ?? 0)")
-                                .font(.system(size: 44, weight: .heavy, design: .rounded))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                            Text("枚")
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("トピックやチャレンジを撮ってコインを集めよう")
-                            .font(.footnote)
+        List {
+            if !loaded {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            } else if let error {
+                Text(error).foregroundStyle(.secondary)
+            } else if records.isEmpty {
+                Text("まだ履歴がありません").foregroundStyle(.secondary)
+            }
+            ForEach(records) { r in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.reason)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(2)
+                        Text(r.createdAt.formatted(.dateTime.month().day().hour().minute()))
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    NavigationLink {
-                        ShopView()
-                    } label: {
-                        Label("ショップ", systemImage: "bag.fill")
-                            .font(.body.weight(.semibold))
-                    }
-                }
-
-                Section("獲得履歴") {
-                    if !loaded {
-                        HStack { Spacer(); ProgressView(); Spacer() }
-                    } else if let error {
-                        Text(error).foregroundStyle(.secondary)
-                    } else if records.isEmpty {
-                        Text("まだコインを獲得していません").foregroundStyle(.secondary)
-                    }
-                    ForEach(records) { r in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(r.reason)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(2)
-                                Text(r.createdAt.formatted(.dateTime.month().day().hour().minute()))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text("+\(r.amount)")
-                                .font(.headline.weight(.heavy))
-                                .monospacedDigit()
-                                .foregroundStyle(.orange)
-                        }
-                    }
+                    Spacer()
+                    // 使った時はマイナスだけを出す (+-20 にならないように)
+                    Text(r.amount > 0 ? "+\(r.amount)" : "\(r.amount)")
+                        .font(.headline.weight(.heavy))
+                        .monospacedDigit()
+                        .foregroundStyle(r.amount > 0 ? Color.orange : Color.secondary)
                 }
             }
-            .refreshable { await load() }
-            .navigationTitle("コイン")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる", systemImage: "xmark") { dismiss() }
-                }
-            }
-            .task { await load() }
         }
+        .refreshable { await load() }
+        .navigationTitle("獲得履歴")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
     }
 
     private func load() async {

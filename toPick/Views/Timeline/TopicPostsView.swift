@@ -55,7 +55,7 @@ struct TopicPostsView: View {
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
                         ForEach(visible) { post in
-                            NavigationLink(value: PostRoute(id: post.id ?? "")) {
+                            NavigationLink(value: PostListRoute(posts: visible, startId: post.stableId, title: "#\(route.title)")) {
                                 PhotoFrame(image: ImageCache.shared.image(for: "post-\(post.id ?? "")", data: post.displayData))
                                     .overlay(alignment: .bottomLeading) {
                                         HStack(spacing: 6) {

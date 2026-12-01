@@ -2,6 +2,8 @@ import SwiftUI
 
 /// コインショップ (タグ・枠・フィルター・ストリーク保護)
 struct ShopView: View {
+    /// コインのシートとして開いた時は、上に枚数と獲得履歴へのリンクを出す
+    var embedded = false
     @Environment(SessionStore.self) private var session
     @State private var pending: ShopProduct?
     @State private var pendingAction: (() async throws -> Void)?
@@ -13,11 +15,43 @@ struct ShopView: View {
 
     var body: some View {
         List {
-            Section {
-                HStack {
-                    Text("所持コイン")
-                    Spacer()
-                    CoinLabel(count: coins, plain: true)
+            if embedded {
+                Section {
+                    VStack(spacing: 6) {
+                        Image(systemName: "dollarsign.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .orange)
+                            .font(.system(size: 52))
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("\(coins)")
+                                .font(.system(size: 44, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                            Text("枚")
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("トピックやチャレンジを撮ってコインを集めよう")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .animation(.snappy, value: coins)
+                    NavigationLink {
+                        CoinHistoryView()
+                    } label: {
+                        Label("獲得履歴", systemImage: "clock.arrow.circlepath")
+                            .font(.body.weight(.semibold))
+                    }
+                }
+            } else {
+                Section {
+                    HStack {
+                        Text("所持コイン")
+                        Spacer()
+                        CoinLabel(count: coins, plain: true)
+                    }
                 }
             }
 
@@ -133,7 +167,7 @@ struct ShopView: View {
                 Text("撮影後の画面で選べます。")
             }
         }
-        .navigationTitle("ショップ")
+        .navigationTitle(embedded ? "コイン" : "ショップ")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(working)
         .alert(
