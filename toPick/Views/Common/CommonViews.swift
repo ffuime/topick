@@ -344,7 +344,7 @@ private struct AuroraRing: View {
     let lineWidth: CGFloat
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             let colors = [
                 Color(red: 0.2, green: 1, blue: 0.65),

@@ -87,7 +87,7 @@ struct ProfileThemeView: View {
 /// ゆっくり揺らめくオーロラ
 struct AuroraBackdrop: View {
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             GeometryReader { g in
                 let w = g.size.width, h = g.size.height
@@ -122,7 +122,7 @@ struct StarryBackdrop: View {
     }()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 20)) { ctx in
+        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 20)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             Canvas { c, size in
                 c.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
