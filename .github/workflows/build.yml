@@ -105,14 +105,20 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/toPick.app Payload/
-          zip -qry toPick.ipa Payload
-          ls -lh toPick.ipa
+          zip -qry topick.ipa Payload
+          # ダウンロードした時に、作成日時がビルドした時刻 (日本時間) になるように
+          touch topick.ipa
+          ls -lh topick.ipa
 
+      # ダウンロードすると「topick-ipa.zip」の中に「topick.ipa」が入っている
       - name: Upload IPA
         uses: actions/upload-artifact@v4
+        env:
+          # zip の中の日時は時差の情報を持たないため、日本時間で書き込む
+          TZ: Asia/Tokyo
         with:
-          name: toPick-${{ steps.version.outputs.version }}-${{ steps.version.outputs.build }}
-          path: toPick.ipa
+          name: topick-ipa
+          path: topick.ipa
 
       - name: Publish release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -120,16 +126,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          gh release create "$TAG" toPick.ipa --title "toPick $TAG" --generate-notes || gh release upload "$TAG" toPick.ipa --clobber
+          gh release create "$TAG" topick.ipa --title "topick $TAG" --generate-notes || gh release upload "$TAG" topick.ipa --clobber
 
       - name: Update SideStore source (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${{ steps.version.outputs.version }}"
-          SIZE=$(stat -f%z toPick.ipa)
+          SIZE=$(stat -f%z topick.ipa)
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/toPick.ipa"
+          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/topick.ipa"
           git fetch origin main
           git checkout main
           jq --arg v "$VERSION" --arg b "${{ steps.version.outputs.build }}" --arg d "$DATE" --arg u "$URL" --argjson s "$SIZE" \

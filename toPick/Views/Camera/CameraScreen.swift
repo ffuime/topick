@@ -37,21 +37,21 @@ struct CameraScreen: View {
     @State private var filterThumbs: [PhotoFilter: UIImage] = [:]
     @State private var lockedFilter: PhotoFilter?
     @State private var filterMessage: String?
-    /// 撮影後は 2 段階: 写真とフィルター → トピック・一緒にいた人・公開範囲・送信
+    /// 撮影後は 2 段階: 写真とフィルター → (トーク画面のように横から重なる) トピック・一緒にいた人・公開範囲・送信
     @State private var step: ReviewStep = .edit
-    @State private var photoWidth: CGFloat = 0
+    /// 2段階目の画面の位置。0 = 表示中、1 = 右の画面外
+    @State private var detailsHidden: CGFloat = 1
+    /// 2段階目を指で動かしている間 (この間はボタンなどに反応しない)
+    @State private var detailsDragging = false
+    /// 1段階目の写真の幅 (2段階目の小さい写真に、タグとキャプションを同じ並びで縮めて載せるため)
     @State private var fullPhotoWidth: CGFloat = 0
-
-    enum ReviewStep { case edit, details }
-    /// トピックのチップの位置 (ここで始まった横スワイプは戻る操作にしない)
+    /// トピックのチップが左端までスクロールされているか (途中ならチップのスクロールを優先する)
+    @State private var chipsAtStart = true
     @State private var chipsFrame: CGRect = .zero
 
+    enum ReviewStep { case edit, details }
+
     private var inDetails: Bool { captured != nil && step == .details }
-    /// 2段階目で写真を小さくした時の縮尺 (タグとキャプションも一緒に縮める)
-    private var photoScale: CGFloat {
-        guard inDetails, fullPhotoWidth > 0, photoWidth > 0 else { return 1 }
-        return min(1, photoWidth / fullPhotoWidth)
-    }
 
     init(initialTopic: Topic?, origin: UnitPoint = UnitPoint(x: 0.5, y: 0.5)) {
         self.initialTopic = initialTopic
@@ -62,7 +62,7 @@ struct CameraScreen: View {
     var body: some View {
         GeometryReader { geo in
             let progress = min(max(dragOffset / max(geo.size.height, 1), 0), 1)
-            content
+            layered(width: geo.size.width)
                 .frame(width: geo.size.width, height: geo.size.height)
                 .background(Color.black)
                 .clipShape(RoundedRectangle(cornerRadius: dragOffset > 0 ? 44 : 0, style: .continuous))
@@ -126,6 +126,140 @@ struct CameraScreen: View {
 
     // MARK: - Layout
 
+    /// 1段階目の上に、2段階目がトーク画面と同じように右から重なる
+    private func layered(width: CGFloat) -> some View {
+        let shown = inDetails ? 1 - detailsHidden : 0
+        return ZStack {
+            content
+                .offset(x: -width * 0.3 * shown)
+                .overlay {
+                    Color.black.opacity(0.4 * shown)
+                        .allowsHitTesting(false)
+                }
+            if inDetails {
+                detailsPage
+                    .frame(width: width)
+                    .background(Color.black)
+                    .shadow(color: .black.opacity(detailsHidden > 0 ? 0.5 : 0), radius: 16, x: -2)
+                    .offset(x: width * detailsHidden)
+                    .simultaneousGesture(detailsSwipe(width: width))
+                    .zIndex(1)
+            }
+        }
+        .coordinateSpace(.named("camera"))
+    }
+
+    private func openDetails() {
+        finishCaption()
+        Haptics.tap()
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            detailsHidden = 1
+            step = .details
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            withAnimation(.smooth(duration: 0.4)) { detailsHidden = 0 }
+        }
+    }
+
+    private func closeDetails() {
+        withAnimation(.smooth(duration: 0.32)) {
+            detailsHidden = 1
+        } completion: {
+            if detailsHidden >= 1 { step = .edit }
+        }
+    }
+
+    /// 2段階目のどこからでも右へスワイプで1段階目へ戻る (トーク画面の戻り方と同じ)
+    private func detailsSwipe(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .named("camera"))
+            .onChanged { value in
+                guard !sending else { return }
+                if !detailsDragging {
+                    let dx = value.translation.width, dy = value.translation.height
+                    // 右向きの横スワイプだけ。スクロール途中のチップの上では、チップのスクロールを優先
+                    guard dx > 0, dx > abs(dy) * 1.2 else { return }
+                    if chipsFrame.contains(value.startLocation) && !chipsAtStart { return }
+                    detailsDragging = true
+                }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    detailsHidden = min(max(value.translation.width / width, 0), 1)
+                }
+            }
+            .onEnded { value in
+                guard detailsDragging else { return }
+                detailsDragging = false
+                if detailsHidden > 0.35 || value.predictedEndTranslation.width > width * 0.5 {
+                    closeDetails()
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) { detailsHidden = 0 }
+                }
+            }
+    }
+
+    /// 2段階目: 小さい写真・トピック・一緒にいた人・公開範囲・送信
+    private var detailsPage: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Button {
+                    Haptics.tap()
+                    closeDetails()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .bold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("戻る")
+                Spacer()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+
+            detailsPhoto
+            detailsControls
+            Spacer(minLength: 0)
+        }
+        .safeAreaPadding(.top, 54)
+        .safeAreaPadding(.bottom, 30)
+        // 指で動かしている間は、ボタンやメニューに反応しない
+        .allowsHitTesting(!detailsDragging)
+        .contentShape(Rectangle())
+    }
+
+    /// 2段階目の小さい写真 (タグとキャプションは1段階目の大きさで並べてから縮める)
+    private var detailsPhoto: some View {
+        Color.black
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
+                if let captured {
+                    Image(uiImage: filtered ?? captured)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .overlay {
+                GeometryReader { g in
+                    let w = g.size.width
+                    let full = fullPhotoWidth > 0 ? fullPhotoWidth : w
+                    decorations
+                        .frame(width: full, height: full * 4 / 3)
+                        .scaleEffect(w / full)
+                        .frame(width: w, height: g.size.height)
+                }
+                .allowsHitTesting(false)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .frame(maxHeight: 300)
+            .padding(.horizontal, 10)
+    }
+
     private var content: some View {
         VStack(spacing: 14) {
             topBar
@@ -138,8 +272,6 @@ struct CameraScreen: View {
             }
             Spacer(minLength: 0)
         }
-        .coordinateSpace(.named("camera"))
-        .simultaneousGesture(backSwipe)
         .safeAreaPadding(.top, 54)
         .safeAreaPadding(.bottom, 30)
         .overlay {
@@ -156,22 +288,16 @@ struct CameraScreen: View {
     private var topBar: some View {
         HStack {
             Button {
-                if inDetails {
-                    Haptics.tap()
-                    withAnimation(.smooth(duration: 0.35)) { step = .edit }
-                } else {
-                    requestClose()
-                }
+                requestClose()
             } label: {
-                Image(systemName: inDetails ? "chevron.left" : "chevron.down")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 18, weight: .bold))
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
-                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(inDetails ? "戻る" : "閉じる")
+            .accessibilityLabel("閉じる")
 
             Spacer()
 
@@ -230,12 +356,8 @@ struct CameraScreen: View {
                 }
             }
             .overlay { if captured != nil { reviewOverlay } }
-            .clipShape(RoundedRectangle(cornerRadius: inDetails ? 22 : 28, style: .continuous))
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
-                photoWidth = w
-                if !inDetails { fullPhotoWidth = w }
-            }
-            .frame(maxHeight: inDetails ? 300 : nil)
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fullPhotoWidth = $0 }
             .padding(.horizontal, 10)
     }
 
@@ -390,23 +512,12 @@ struct CameraScreen: View {
                         if caption.count > 60 { caption = String(caption.prefix(60)) }
                     }
             } else {
-                // キャプションとタグは、撮影した時の写真の大きさで並べてから縮める
-                // (小さい枠で並べ直すとタグが「…」で省略されるため)
-                Group {
-                    if photoScale < 0.999 && fullPhotoWidth > 0 {
-                        decorations
-                            .frame(width: fullPhotoWidth, height: fullPhotoWidth * 4 / 3)
-                            .scaleEffect(photoScale)
-                            .frame(width: photoWidth, height: photoWidth * 4 / 3)
-                    } else {
-                        decorations
-                    }
-                }
-                .allowsHitTesting(false)
+                decorations
+                    .allowsHitTesting(false)
             }
 
             // 取り直す
-            if !editingCaption && step == .edit {
+            if !editingCaption {
                 Button {
                     retake()
                 } label: {
@@ -431,7 +542,7 @@ struct CameraScreen: View {
             Group {
                 if !caption.isEmpty {
                     CaptionText(text: caption)
-                } else if step == .edit {
+                } else if !inDetails {
                     Label("タップしてキャプション", systemImage: "character.cursor.ibeam")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.75))
@@ -513,6 +624,7 @@ struct CameraScreen: View {
                     .background(.white.opacity(0.14), in: Capsule())
                     .contentShape(Capsule())
                 }
+                .menuOrder(.fixed)
                 .buttonStyle(.plain)
                 .accessibilityLabel("公開範囲: \(visibility.label)")
             }
@@ -525,49 +637,48 @@ struct CameraScreen: View {
         .padding(.horizontal, 16)
     }
 
-    @ViewBuilder
+    /// 1段階目: フィルターと「次へ」
     private var reviewControls: some View {
-        if step == .edit {
-            VStack(spacing: 18) {
-                filterStrip
-                bigButton(title: "次へ", symbol: "arrow.right") {
-                    finishCaption()
-                    withAnimation(.smooth(duration: 0.35)) { step = .details }
-                }
-            }
-            .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
-                                    removal: .move(edge: .leading).combined(with: .opacity)))
-        } else {
-            VStack(spacing: 14) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        topicChip(nil)
-                        ForEach(session.pickableTopics) { topic in
-                            topicChip(topic)
-                        }
+        VStack(spacing: 18) {
+            filterStrip
+            bigButton(title: "次へ", symbol: "arrow.right") { openDetails() }
+        }
+    }
+
+    /// 2段階目: トピック・#タグ表示・一緒にいた人・公開範囲・送信
+    private var detailsControls: some View {
+        VStack(spacing: 14) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    topicChip(nil)
+                    ForEach(session.pickableTopics) { topic in
+                        topicChip(topic)
                     }
-                    .padding(.horizontal, 16)
                 }
-                .scrollIndicators(.hidden)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("camera")) } action: { chipsFrame = $0 }
-
-                if selectedTopic != nil {
-                    Toggle(isOn: $showTag.animation(.snappy)) {
-                        Label("写真に #タグ を表示", systemImage: "number")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white)
-                    }
-                    .tint(Color.brand)
-                    .padding(.horizontal, 22)
-                }
-
-                optionsCard
-
-                bigButton(title: "送信", symbol: "paperplane.fill", rotate: true, busy: sending) { send() }
-                    .disabled(sending)
+                .padding(.horizontal, 16)
             }
-            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                    removal: .move(edge: .trailing).combined(with: .opacity)))
+            .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.x + geo.contentInsets.leading <= 1
+            } action: { _, atStart in
+                chipsAtStart = atStart
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("camera")) } action: { chipsFrame = $0 }
+
+            if selectedTopic != nil {
+                Toggle(isOn: $showTag.animation(.snappy)) {
+                    Label("写真に #タグ を表示", systemImage: "number")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white)
+                }
+                .tint(Color.brand)
+                .padding(.horizontal, 22)
+            }
+
+            optionsCard
+
+            bigButton(title: "送信", symbol: "paperplane.fill", rotate: true, busy: sending) { send() }
+                .disabled(sending)
         }
     }
 
@@ -752,18 +863,6 @@ struct CameraScreen: View {
     }
 
     /// 撮影後 (未投稿) に閉じる時は確認する
-    /// 2段階目で右へスワイプすると1段階目へ戻る
-    private var backSwipe: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .named("camera"))
-            .onEnded { v in
-                guard inDetails, !sending, !chipsFrame.contains(v.startLocation) else { return }
-                let dx = v.translation.width, dy = v.translation.height
-                guard dx > 70 || v.predictedEndTranslation.width > 220, abs(dx) > abs(dy) * 1.5 else { return }
-                Haptics.tap()
-                withAnimation(.smooth(duration: 0.35)) { step = .edit }
-            }
-    }
-
     private var needsDiscardConfirm: Bool { captured != nil && !sending }
 
     private func requestClose() {
@@ -811,6 +910,7 @@ struct CameraScreen: View {
                 filtered = nil
                 filterThumbs = [:]
                 step = .edit
+                detailsHidden = 1
                 withAnimation(.smooth) { captured = image }
                 makeFilterThumbs(image)
                 camera.stop()

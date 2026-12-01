@@ -71,6 +71,8 @@ struct AppInfoView: View {
 
 struct ChangelogEntry: Identifiable {
     let id = UUID()
+    /// バージョン: 大きな変更.大きな機能追加.小さな追加・修正
+    let version: String
     let date: String
     let title: String
     let items: [String]
@@ -78,37 +80,50 @@ struct ChangelogEntry: Identifiable {
 
 struct ChangelogView: View {
     static let entries: [ChangelogEntry] = [
-        ChangelogEntry(date: "2026年12月1日", title: "見やすさの改善", items: [
-            "撮影後の画面を2段階に整理 (写真とフィルター → トピック・公開範囲・送信)",
+        ChangelogEntry(version: "1.3.1", date: "2026年12月2日", title: "使い心地の改善", items: [
+            "撮影後の2段階目を、トーク画面と同じように横から重ねて開くように。どこからでも右へスワイプで戻れる",
+            "公開範囲のメニューを、上から「公開・友だちのみ・自分のみ」の順に",
+            "スーパーリアクションを動く絵文字 (Fluent Emoji) に変更し、1回 5 コインで送る方式に",
+            "写真の上の #タグ が「…」で省略されないように",
+            "ライトモードのマイページを明るい背景と黒い文字に",
+            "ショップに目次を追加",
+        ]),
+        ChangelogEntry(version: "1.3.0", date: "2026年12月2日", title: "共有と着せ替え", items: [
+            "QRコードとリンクでプロフィールを共有・友だちを追加",
+            "マイページの背景テーマ (自分の写真・オーロラ・星空など)",
+            "スーパーリアクション",
+            "公開範囲に「自分のみ」を追加",
+            "タグのデザインとプロフィールの枠を追加",
+            "思い出カレンダーを左右スワイプで前後の月へ",
+            "トピック一覧でも引っぱって +α トピックを表示",
+            "アイコンを新しいデザインに",
+        ]),
+        ChangelogEntry(version: "1.2.1", date: "2026年12月1日", title: "見やすさの改善", items: [
             "マイページ・トピック・カレンダーから開いた投稿を上下スクロールで前後へ移動",
             "コイン画面をショップ中心に変更。獲得・使用の履歴は別画面に",
-            "タブを切り替えた時のアニメーションを追加",
-            "設定に「アプリ情報」を追加",
+            "設定に「アプリ情報」と「お問い合わせ」を追加",
         ]),
-        ChangelogEntry(date: "2026年12月1日", title: "ショップと安全機能", items: [
+        ChangelogEntry(version: "1.2.0", date: "2026年12月1日", title: "ショップと安全機能", items: [
             "コインショップ (タグのデザイン・プロフィールの枠・ストリーク保護)",
             "撮影フィルター (一部はコインで解放)",
             "思い出カレンダー",
             "トピックのページ (#タグから同じお題の写真を一覧)",
             "ブロック・ミュート、アカウントの削除",
             "コメントからメッセージで返信",
-            "+α を獲得するとトピックボタンに印が付くように",
         ]),
-        ChangelogEntry(date: "2026年12月1日", title: "画像と表示の改善", items: [
+        ChangelogEntry(version: "1.1.1", date: "2026年12月1日", title: "画像と表示の改善", items: [
             "投稿の画像を軽量なプレビューで表示し、拡大した時に原寸を読み込むように",
             "原寸の画像は30日後に自動で削除",
             "所持コインの枚数と獲得履歴を表示",
             "他の人の友だち一覧を表示 (非公開アカウントを除く)",
-            "写真の拡大を写真の枠の中に収めるように",
         ]),
-        ChangelogEntry(date: "2026年12月1日", title: "コインとチャレンジ", items: [
+        ChangelogEntry(version: "1.1.0", date: "2026年12月1日", title: "コインとチャレンジ", items: [
             "チャレンジとコインを追加",
             "投稿の公開範囲を選べるように",
             "すべて / 友だち を横スワイプで切り替え",
-            "トーク画面をタブバーの上に重ねて開くように",
             "ハンドルとパスワードでのログイン、複数アカウントの切り替え",
         ]),
-        ChangelogEntry(date: "2026年11月30日", title: "最初のリリース", items: [
+        ChangelogEntry(version: "1.0.0", date: "2026年11月30日", title: "最初のリリース", items: [
             "毎日みんなに同じトピックが届く写真SNSとして公開",
             "撮影・投稿、リアクション、コメント、メッセージ、友だち",
         ]),
@@ -127,7 +142,7 @@ struct ChangelogView: View {
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title).font(.headline).foregroundStyle(.primary)
+                        Text("\(entry.version)  \(entry.title)").font(.headline).foregroundStyle(.primary)
                         Text(entry.date).font(.caption)
                     }
                     .textCase(nil)
