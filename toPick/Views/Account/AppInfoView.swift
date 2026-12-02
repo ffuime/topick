@@ -79,7 +79,7 @@ struct ChangelogEntry: Identifiable {
 struct ChangelogView: View {
     static let entries: [ChangelogEntry] = [
         ChangelogEntry(version: "1.3.2", date: "2026年12月2日", title: "新しいロゴと修正", items: [
-            "タイトル付きの新しいロゴ「[# topick]」を、起動画面・タイムラインの一番上・アプリ情報に",
+            "手描きのラフを清書した、タイトル付きの新しいロゴ「[# topick]」を起動画面・タイムラインの一番上・アプリ情報に",
             "アイコンのタグをもう少し横長に",
             "撮影後の2段階目をスワイプで閉じた時に、指を置いた場所のボタン (送信など) が押されてしまう不具合を修正",
         ]),

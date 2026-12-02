@@ -1,6 +1,6 @@
 import math, sys, pathlib
 
-W = 14.0      # 文字の太さ
+W = 16.0      # 文字の太さ (塗りつぶし)
 T = 3.2       # 輪郭線の太さ
 FW = 4.2      # 枠と # の線の太さ
 
@@ -59,16 +59,7 @@ def svg(ink="#1d1b26", accent="#6A46F2", bg=None):
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VB[0]} {VB[1]} {VB[2]} {VB[3]}" width="{VB[2]*3}" height="{VB[3]*3}">']
     if bg:
         o.append(f'<rect x="{VB[0]}" y="{VB[1]}" width="{VB[2]}" height="{VB[3]}" fill="{bg}"/>')
-    o.append('<defs><mask id="k" maskUnits="userSpaceOnUse">')
-    o.append(f'<rect x="{VB[0]}" y="{VB[1]}" width="{VB[2]}" height="{VB[3]}" fill="white"/>')
-    o.append(f'<g fill="none" stroke="black" stroke-width="{W - 2*T}" stroke-linejoin="round" stroke-linecap="butt">')
-    for p, c in knock:
-        o.append(f'<path d="{d(p, c)}"/>')
-    o.append('</g>')
-    for x, y, r in dots:
-        o.append(f'<circle cx="{x}" cy="{y}" r="{r - T}" fill="black"/>')
-    o.append('</mask></defs>')
-    o.append(f'<g mask="url(#k)"><g fill="none" stroke="{ink}" stroke-width="{W}" stroke-linejoin="round" stroke-linecap="butt">')
+    o.append(f'<g><g fill="none" stroke="{ink}" stroke-width="{W}" stroke-linejoin="round" stroke-linecap="butt">')
     for p, c in strokes:
         o.append(f'<path d="{d(p, c)}"/>')
     o.append('</g>')
@@ -92,16 +83,10 @@ def swift():
     L.append("    typealias P = CGPoint")
     L.append(f"    static let box = CGRect(x: {VB[0]}, y: {VB[1]}, width: {VB[2]}, height: {VB[3]})")
     L.append(f"    static let weight: CGFloat = {W}")
-    L.append(f"    static let outline: CGFloat = {T}")
     L.append(f"    static let frameWidth: CGFloat = {FW}")
     L.append("    /// 文字の芯線 (点列, 閉じるか)")
     L.append("    static let strokes: [([CGPoint], Bool)] = [")
     for p, c in strokes:
-        L.append(f"        ({swift_pts(p)}, {'true' if c else 'false'}),")
-    L.append("    ]")
-    L.append("    /// 中を抜く線 (端を輪郭の太さだけ短くしたもの)")
-    L.append("    static let knockouts: [([CGPoint], Bool)] = [")
-    for p, c in knock:
         L.append(f"        ({swift_pts(p)}, {'true' if c else 'false'}),")
     L.append("    ]")
     L.append("    static let dots: [(CGPoint, CGFloat)] = [" + ", ".join(f"(P({x}, {y}), {r})" for x, y, r in dots) + "]")
