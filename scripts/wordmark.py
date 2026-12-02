@@ -80,7 +80,7 @@ def swift():
     L = []
     L.append("// scripts で生成した座標 (wordmark.py)。単位は viewBox の値")
     L.append("enum WordmarkGeometry {")
-    L.append("    typealias P = CGPoint")
+    L.append("    static func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }")
     L.append(f"    static let box = CGRect(x: {VB[0]}, y: {VB[1]}, width: {VB[2]}, height: {VB[3]})")
     L.append(f"    static let weight: CGFloat = {W}")
     L.append(f"    static let frameWidth: CGFloat = {FW}")

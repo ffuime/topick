@@ -41,7 +41,7 @@ struct BrandWordmark: View {
 
 // scripts/wordmark.py で生成した座標。単位は viewBox の値
 enum WordmarkGeometry {
-    typealias P = CGPoint
+    static func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
     static let box = CGRect(x: -72, y: 8, width: 344, height: 120)
     static let weight: CGFloat = 16.0
     static let frameWidth: CGFloat = 4.2
