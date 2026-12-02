@@ -143,6 +143,10 @@ struct FeedPage: View {
                 VStack(spacing: 18) {
                     Color.clear.frame(height: 0).id("top")
 
+                    LogoView()
+                        .frame(width: 150)
+                        .padding(.top, 2)
+
                     if refreshing {
                         ProgressView()
                             .padding(.top, 4)

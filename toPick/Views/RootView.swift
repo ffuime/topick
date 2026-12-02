@@ -49,7 +49,7 @@ struct SplashView: View {
         ZStack {
             Color(.systemBackground).ignoresSafeArea()
             LogoView()
-                .frame(width: 180)
+                .frame(width: 220)
         }
     }
 }
@@ -68,26 +68,11 @@ struct MessageScreen: View {
     }
 }
 
-/// ロゴ: 傾いた「#」タグのマーク と「topick」の文字
+/// ロゴ: タイトル付きのロゴ「[# topick]」
 struct LogoView: View {
     var body: some View {
-        GeometryReader { g in
-            let h = g.size.height
-            HStack(spacing: h * 0.2) {
-                BrandMark()
-                    .frame(width: h, height: h)
-                Text("topick")
-                    .font(.system(size: h * 0.8, weight: .black, design: .rounded))
-                    .tracking(-h * 0.02)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-            }
-            .frame(width: g.size.width, height: h)
-        }
-        .aspectRatio(3.9, contentMode: .fit)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("topick")
+        BrandWordmark()
+            .foregroundStyle(.primary)
     }
 }
 
@@ -100,7 +85,7 @@ struct BrandMark: View {
             HashGlyph()
                 .fill(.white)
                 .frame(width: s * 0.4, height: s * 0.38)
-                .frame(width: s * 0.86, height: s * 0.62)
+                .frame(width: s * 0.92, height: s * 0.56)
                 .background(Color.brand, in: RoundedRectangle(cornerRadius: s * 0.09, style: .continuous))
                 .rotationEffect(.degrees(-10))
                 .frame(width: s, height: s)

@@ -16,7 +16,7 @@ struct WelcomeView: View {
                 Spacer()
                 VStack(spacing: 16) {
                     LogoView()
-                        .frame(width: 190)
+                        .frame(width: 230)
                     Text("毎日配られるお題を、みんなで撮ろう。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

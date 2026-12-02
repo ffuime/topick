@@ -106,19 +106,20 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/toPick.app Payload/
           zip -qry topick.ipa Payload
-          # ダウンロードした時に、作成日時がビルドした時刻 (日本時間) になるように
+          # 作成日時をビルドした時刻に。zip には日本時間で書き込み、
+          # 時差によらない正確な時刻 (拡張タイムスタンプ) も一緒に入れる
           touch topick.ipa
-          ls -lh topick.ipa
+          TZ=Asia/Tokyo zip -q topick-ipa.zip topick.ipa
+          TZ=Asia/Tokyo unzip -l topick-ipa.zip
+          ls -lh topick.ipa topick-ipa.zip
 
-      # ダウンロードすると「topick-ipa.zip」の中に「topick.ipa」が入っている
+      # 自分で作った topick-ipa.zip をそのまま (zip し直さずに) アップロードする
+      # → ダウンロードすると「topick-ipa.zip」の中に、今回の日時の「topick.ipa」
       - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        env:
-          # zip の中の日時は時差の情報を持たないため、日本時間で書き込む
-          TZ: Asia/Tokyo
+        uses: actions/upload-artifact@v7
         with:
-          name: topick-ipa
-          path: topick.ipa
+          path: topick-ipa.zip
+          archive: false
 
       - name: Publish release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')

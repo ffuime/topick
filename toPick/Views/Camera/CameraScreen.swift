@@ -43,6 +43,9 @@ struct CameraScreen: View {
     @State private var detailsHidden: CGFloat = 1
     /// 2段階目を指で動かしている間 (この間はボタンなどに反応しない)
     @State private var detailsDragging = false
+    /// スワイプで動かした指を離した直後のタップを無視する期限
+    /// (指を離した瞬間に、触り始めた場所のボタン (送信など) が押されないように)
+    @State private var swipeGuardUntil: Date = .distantPast
     /// 1段階目の写真の幅 (2段階目の小さい写真に、タグとキャプションを同じ並びで縮めて載せるため)
     @State private var fullPhotoWidth: CGFloat = 0
     /// トピックのチップが左端までスクロールされているか (途中ならチップのスクロールを優先する)
@@ -164,11 +167,15 @@ struct CameraScreen: View {
         }
     }
 
+    /// スワイプ中、またはスワイプを終えた直後 (このタッチではボタンを押さない)
+    private var swipeBlocked: Bool { detailsDragging || Date.now < swipeGuardUntil }
+
     private func closeDetails() {
         withAnimation(.smooth(duration: 0.32)) {
             detailsHidden = 1
         } completion: {
             if detailsHidden >= 1 { step = .edit }
+            swipeGuardUntil = max(swipeGuardUntil, .now.addingTimeInterval(0.15))
         }
     }
 
@@ -193,6 +200,7 @@ struct CameraScreen: View {
             .onEnded { value in
                 guard detailsDragging else { return }
                 detailsDragging = false
+                swipeGuardUntil = .now.addingTimeInterval(0.5)
                 if detailsHidden > 0.35 || value.predictedEndTranslation.width > width * 0.5 {
                     closeDetails()
                 } else {
@@ -206,6 +214,7 @@ struct CameraScreen: View {
         VStack(spacing: 14) {
             HStack {
                 Button {
+                    guard !swipeBlocked else { return }
                     Haptics.tap()
                     closeDetails()
                 } label: {
@@ -683,7 +692,10 @@ struct CameraScreen: View {
     }
 
     private func bigButton(title: String, symbol: String, rotate: Bool = false, busy: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            guard !swipeBlocked else { return }
+            action()
+        } label: {
             HStack(spacing: 12) {
                 if busy {
                     ProgressView().tint(.white)
@@ -815,6 +827,7 @@ struct CameraScreen: View {
     private func topicChip(_ topic: Topic?) -> some View {
         let selected = selectedTopic?.id == topic?.id
         return Button {
+            guard !swipeBlocked else { return }
             Haptics.tap()
             withAnimation(.snappy) { selectedTopic = topic }
         } label: {
@@ -943,6 +956,7 @@ struct CameraScreen: View {
     }
 
     private func send() {
+        guard !swipeBlocked, step == .details, detailsHidden == 0 else { return }
         guard let original = captured, let me = session.me else { return }
         let image = filter == .none ? original : (filtered ?? filter.apply(original))
         finishCaption()

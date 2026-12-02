@@ -10,10 +10,8 @@ struct AppInfoView: View {
         Form {
             Section {
                 VStack(spacing: 10) {
-                    BrandMark()
-                        .frame(width: 64, height: 64)
-                    Text("topick")
-                        .font(.title2.weight(.heavy))
+                    LogoView()
+                        .frame(width: 170)
                     Text("みんなに同じお題が届く写真SNS")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -80,6 +78,11 @@ struct ChangelogEntry: Identifiable {
 
 struct ChangelogView: View {
     static let entries: [ChangelogEntry] = [
+        ChangelogEntry(version: "1.3.2", date: "2026年12月2日", title: "新しいロゴと修正", items: [
+            "タイトル付きの新しいロゴ「[# topick]」を、起動画面・タイムラインの一番上・アプリ情報に",
+            "アイコンのタグをもう少し横長に",
+            "撮影後の2段階目をスワイプで閉じた時に、指を置いた場所のボタン (送信など) が押されてしまう不具合を修正",
+        ]),
         ChangelogEntry(version: "1.3.1", date: "2026年12月2日", title: "使い心地の改善", items: [
             "撮影後の2段階目を、トーク画面と同じように横から重ねて開くように。どこからでも右へスワイプで戻れる",
             "公開範囲のメニューを、上から「公開・友だちのみ・自分のみ」の順に",
